@@ -1,4 +1,4 @@
-name: Build Windows XP EXE
+name: Build Windows EXE (XP + Modern)
 
 on:
   push:
@@ -95,6 +95,24 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "GUI 打包失败" }
           if (-not (Test-Path ".\dist\netease_gui.exe")) { throw "未生成 GUI exe" }
 
+      - name: 安装 .NET 8 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+
+      - name: 构建 WebView2 登录助手并打包现代版
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          dotnet publish .\windows_login\NetEaseLogin.csproj --configuration Release --runtime win-x86 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true --output .\dist\modern
+          if ($LASTEXITCODE -ne 0) { throw "登录助手构建失败" }
+          Copy-Item .\dist\netease_gui.exe .\dist\modern\netease_gui.exe
+          Remove-Item .\dist\modern\*.pdb, .\dist\modern\*.xml -Force -ErrorAction SilentlyContinue
+          $p = Start-Process .\dist\modern\NetEaseLogin.exe -ArgumentList "--check-runtime" -Wait -PassThru -NoNewWindow
+          if ($p.ExitCode -ne 0) { throw "WebView2 Runtime 检查失败（code=$($p.ExitCode)）" }
+          Compress-Archive -Path .\dist\modern\* -DestinationPath .\dist\netease_gui-win10-11.zip -Force
+          Get-Item .\dist\modern\NetEaseLogin.exe, .\dist\netease_gui-win10-11.zip | Select-Object Name, Length
+
       - name: 检查产物
         shell: pwsh
         run: |
@@ -105,12 +123,14 @@ jobs:
       - name: GUI 启动冒烟测试
         shell: pwsh
         run: |
-          $p = Start-Process .\dist\netease_gui.exe -PassThru
-          Start-Sleep -Seconds 10
-          $p.Refresh()
-          if ($p.HasExited) { throw "GUI 启动后异常退出（code=$($p.ExitCode)）" }
-          Stop-Process -Id $p.Id -Force
-          Write-Host "GUI 启动正常"
+          foreach ($gui in @(".\dist\netease_gui.exe", ".\dist\modern\netease_gui.exe")) {
+            $p = Start-Process $gui -PassThru
+            Start-Sleep -Seconds 10
+            $p.Refresh()
+            if ($p.HasExited) { throw "GUI 启动后异常退出：$gui（code=$($p.ExitCode)）" }
+            Stop-Process -Id $p.Id -Force
+            Write-Host "GUI 启动正常：$gui"
+          }
 
       - name: Python 3.4 兼容性自测（ID3 / 加密）
         shell: pwsh
@@ -128,11 +148,15 @@ jobs:
           # GUI 依赖：tkinter 与 GUI 模块本身（不启动 mainloop）
           import tkinter
           import netease_gui
+          import windows_login
           assert hasattr(netease_gui, "App")
+          assert windows_login.has_music_u("MUSIC_U=test")
           print("GUI import OK:", netease_gui.APP_TITLE)
           '@ | Set-Content -Encoding UTF8 selftest.py
           & C:\Python34\python.exe selftest.py
           if ($LASTEXITCODE -ne 0) { throw "Python 3.4 自测失败" }
+          & C:\Python34\python.exe -m unittest test_windows_login.py
+          if ($LASTEXITCODE -ne 0) { throw "Windows 登录协议测试失败" }
 
       - name: 联网实测（搜索 + 下载）
         shell: pwsh
@@ -158,31 +182,44 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+      - name: 上传现代版压缩包
+        uses: actions/upload-artifact@v4
+        with:
+          name: netease_gui-win10-11
+          path: dist/netease_gui-win10-11.zip
+          if-no-files-found: error
+          retention-days: 30
+
       - name: 发布到 Release
         if: startsWith(github.ref, 'refs/heads/main')
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v4.0.0
-          name: 网易云音乐下载器 v4.0.0（图形界面版 · XP 兼容）
+          tag_name: v4.1.0
+          name: 网易云音乐下载器 v4.1.0（XP 兼容 + Win10/11 自动登录）
           body: |
-            ## 图形界面版（推荐）
+            ## Win10/11 现代版（支持账号登录）
 
-            下载 `netease_gui.exe`，双击即可，无需命令行：
+            下载 `netease_gui-win10-11.zip` 并完整解压，保持 `NetEaseLogin.exe` 与 `netease_gui.exe` 在同一目录，然后运行 `netease_gui.exe`：
 
-            - **单页窗口**：搜索框 + 歌曲勾选列表 + 下载按钮 + 进度条 + 日志
-            - 功能菜单：搜索 / 单曲 / 歌手热门 / 歌单 / 官方榜单 / 每日推荐
-            - **歌词下载由界面勾选框控制**，勾选状态自动记忆，不弹窗打扰
-            - **文件按来源分文件夹**：音乐/搜索-xxx、音乐/歌单-xxx、音乐/榜单-xxx、音乐/歌手-xxx ...
-            - 设置里可改下载目录、音质（128k/192k/320k）、登录 Cookie
+            - 设置 → **账号登录**：在应用内网易云官方页面登录，自动提取并保存 Cookie
+            - 设置 → **手动填写 Cookie**：保留手动登录方式
+            - 使用 Microsoft Edge WebView2 Runtime；若系统未安装，按提示安装后重试
+            - 搜索 / 单曲 / 歌手热门 / 歌单 / 官方榜单 / 每日推荐
+            - 自动写入标题 / 歌手 / 专辑 / 封面，支持歌词和来源分类目录
+
+            ## Windows XP 兼容版
+
+            直接下载 `netease_gui.exe`，双击即可，无需命令行：
+
             - **32 位单文件 exe**，Windows XP SP3 / Win7 / Win8 / Win10 / Win11 通用
-            - 自动写入标题 / 歌手 / 专辑 / 封面，配置跟随 exe，U 盘便携
+            - 保留手动填写 Cookie，不包含现代版登录助手
+            - 歌词下载由界面勾选框控制，配置跟随 exe，U 盘便携
 
-            ## 命令行版
-
-            `netease_downloader.exe` 为原命令行版本，功能不变。
+            `netease_downloader.exe` 为原命令行版本。
 
             若杀毒软件误报，添加信任即可（PyInstaller 打包程序的常见误报）。
           files: |
+            dist/netease_gui-win10-11.zip
             dist/netease_gui.exe
             dist/netease_downloader.exe
         env:

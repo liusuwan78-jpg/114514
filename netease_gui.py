@@ -27,6 +27,7 @@ import tkinter as tk
 from tkinter import filedialog, messagebox, simpledialog, ttk
 
 import netease_downloader as nd
+import windows_login
 
 APP_TITLE = "网易云音乐下载器 v%s 图形版" % nd.APP_VERSION
 
@@ -73,6 +74,7 @@ class App(tk.Tk):
         self.checked = {}          # 列表行 id -> 是否勾选
         self.source_subdir = "搜索"  # 当前列表来源（决定分类子文件夹）
         self.downloading = False
+        self.login_running = False
         self.worker = None
 
         self._build_menu()
@@ -98,7 +100,10 @@ class App(tk.Tk):
 
         m_set = tk.Menu(bar, tearoff=0)
         m_set.add_command(label="下载目录...", command=self.set_output_dir)
-        m_set.add_command(label="登录 Cookie...", command=self.set_cookie)
+        m_set.add_command(
+            label="账号登录（自动获取 Cookie）...", command=self.login_account,
+            state=tk.NORMAL if windows_login.is_available() else tk.DISABLED)
+        m_set.add_command(label="手动填写 Cookie...", command=self.set_cookie)
         m_quality = tk.Menu(m_set, tearoff=0)
         for value, label in QUALITY_LEVELS:
             m_quality.add_radiobutton(label=label, value=value,
@@ -354,7 +359,7 @@ class App(tk.Tk):
 
     def do_daily(self):
         if not self.cookie:
-            messagebox.showinfo("提示", "每日推荐需要登录，请先在“设置”里填写 Cookie",
+            messagebox.showinfo("提示", "每日推荐需要登录，请先在“设置”里账号登录或填写 Cookie",
                                 parent=self)
             return
         self.status_var.set("获取每日推荐...")
@@ -477,9 +482,42 @@ class App(tk.Tk):
             self.save_settings()
             self.status_var.set("下载目录: %s" % d)
 
+    def login_account(self):
+        if not windows_login.is_available():
+            messagebox.showinfo("提示", "当前 XP 版仅支持手动填写 Cookie。", parent=self)
+            return
+        if self.login_running:
+            self.status_var.set("登录窗口已打开，请完成登录或取消")
+            return
+        self.login_running = True
+        self.status_var.set("请在官方登录窗口中完成网易云账号登录...")
+
+        def login():
+            try:
+                return windows_login.run_login()
+            except Exception as e:
+                return e
+
+        self._run_async(login, self._login_finished)
+
+    def _login_finished(self, result):
+        self.login_running = False
+        if isinstance(result, Exception):
+            self.status_var.set("账号登录失败")
+            messagebox.showerror("账号登录失败", str(result), parent=self)
+            return
+        if result is None:
+            self.status_var.set("已取消账号登录")
+            return
+        self.cookie = result
+        nd.set_cookie(self.cookie)
+        self.save_settings()
+        self.status_var.set("登录成功，Cookie 已自动保存")
+        messagebox.showinfo("登录成功", "网易云 Cookie 已自动保存。", parent=self)
+
     def set_cookie(self):
         c = simpledialog.askstring(
-            "登录 Cookie", "填入 MUSIC_U=xxx（VIP / 每日推荐需要）:",
+            "手动填写 Cookie", "填入 MUSIC_U=xxx（VIP / 每日推荐需要）:",
             initialvalue=self.cookie, parent=self)
         if c is not None:
             self.cookie = c.strip()
@@ -508,6 +546,9 @@ class App(tk.Tk):
             parent=self)
 
     def _on_close(self):
+        if self.login_running:
+            messagebox.showinfo("账号登录", "请先完成或取消登录窗口中的操作。", parent=self)
+            return
         if self.downloading:
             if not messagebox.askyesno("确认退出", "正在下载，确定要退出吗？", parent=self):
                 return

@@ -11,6 +11,8 @@ build/
 cacert.pem
 get-pip.py
 *.msi
+bin/
+obj/
 
 # 配置文件（随 exe 生成，不提交）
 .netease_downloader.json

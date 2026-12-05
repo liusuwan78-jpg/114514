@@ -28,7 +28,7 @@ import traceback
 import requests
 from Crypto.Cipher import AES
 
-APP_VERSION = "4.0.0"
+APP_VERSION = "4.1.0"
 
 
 # ==================== Windows 控制台（XP 兼容） ====================
