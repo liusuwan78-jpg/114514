@@ -27,3 +27,8 @@ downloads/
 # 系统
 .DS_Store
 Thumbs.db
+
+# Android
+.gradle/
+local.properties
+*.apk

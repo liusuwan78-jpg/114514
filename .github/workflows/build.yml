@@ -6,6 +6,8 @@ on:
     paths-ignore:
       - "kugou/**"
       - ".github/workflows/kugou-build.yml"
+      - "android/**"
+      - ".github/workflows/android-build.yml"
   workflow_dispatch:
 
 permissions:

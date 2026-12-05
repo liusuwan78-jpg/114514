@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string-array name="modes">
+        <item>搜索歌曲</item>
+        <item>单曲（ID / 链接）</item>
+        <item>歌手热门歌曲</item>
+        <item>歌单（ID / 链接）</item>
+        <item>官方榜单</item>
+        <item>每日推荐（需登录）</item>
+    </string-array>
+</resources>
