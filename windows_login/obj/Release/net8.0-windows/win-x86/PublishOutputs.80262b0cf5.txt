@@ -1,0 +1,4 @@
+/tmp/netease-login-publish/Microsoft.Web.WebView2.Core.xml
+/tmp/netease-login-publish/Microsoft.Web.WebView2.WinForms.xml
+/tmp/netease-login-publish/Microsoft.Web.WebView2.Wpf.xml
+/tmp/netease-login-publish/NetEaseLogin.exe
