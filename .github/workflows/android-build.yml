@@ -33,6 +33,9 @@ jobs:
         with:
           gradle-version: "8.7"
 
+      - name: 安装 Android SDK 命令行工具
+        uses: android-actions/setup-android@v3
+
       - name: 配置 Android SDK
         run: |
           yes | sdkmanager --licenses > /dev/null
