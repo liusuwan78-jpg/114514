@@ -3,6 +3,7 @@ package com.liusuwan.netease;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.DialogInterface;
+import android.content.Intent;
 import android.content.SharedPreferences;
 import android.os.Bundle;
 import android.os.Environment;
@@ -35,6 +36,8 @@ public class MainActivity extends Activity {
         Object execute() throws Exception;
         void onSuccess(Object result);
     }
+
+    private static final int REQUEST_LOGIN = 41;
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final ArrayList<Song> songs = new ArrayList<Song>();
@@ -510,23 +513,48 @@ public class MainActivity extends Activity {
         String level = preferences.getString("level", "exhigh");
         String quality = "exhigh".equals(level) ? "320k 极高"
                 : ("higher".equals(level) ? "192k 较高" : "128k 标准");
-        String[] items = {"音质：" + quality, "登录 Cookie", "保存位置", "关于"};
+        String login = preferences.getString("cookie", "").trim().length() == 0
+                ? "账号登录" : "账号登录（已保存登录状态）";
+        String[] items = {login, "音质：" + quality, "手动填写 Cookie", "保存位置", "关于"};
         new AlertDialog.Builder(this)
                 .setTitle("设置")
                 .setItems(items, new DialogInterface.OnClickListener() {
                     @Override
                     public void onClick(DialogInterface dialog, int which) {
                         if (which == 0) {
-                            showQualitySettings();
+                            openLogin();
                         } else if (which == 1) {
-                            showCookieSettings();
+                            showQualitySettings();
                         } else if (which == 2) {
+                            showCookieSettings();
+                        } else if (which == 3) {
                             showSaveLocation();
                         } else {
                             showAbout();
                         }
                     }
                 }).show();
+    }
+
+    private void openLogin() {
+        startActivityForResult(new Intent(this, LoginActivity.class), REQUEST_LOGIN);
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode != REQUEST_LOGIN || resultCode != RESULT_OK || data == null) {
+            return;
+        }
+        String cookie = data.getStringExtra(LoginActivity.EXTRA_COOKIE);
+        if (cookie == null || cookie.length() == 0) {
+            return;
+        }
+        preferences.edit().putString("cookie", cookie).apply();
+        api.setCookie(cookie);
+        statusText.setText("账号登录成功");
+        appendLog("账号登录成功，登录状态已自动保存");
+        toast("登录状态已保存");
     }
 
     private void showQualitySettings() {
@@ -590,7 +618,7 @@ public class MainActivity extends Activity {
     private void showAbout() {
         new AlertDialog.Builder(this)
                 .setTitle("关于")
-                .setMessage("网易云音乐下载器 Android v1.0.0\n\n"
+                .setMessage("网易云音乐下载器 Android v1.1.0\n\n"
                         + "支持搜索、单曲、歌手、歌单、榜单和每日推荐。\n"
                         + "请仅下载您有权保存和使用的音乐。")
                 .setPositiveButton("知道了", null)
