@@ -7,6 +7,8 @@ import org.junit.rules.TemporaryFolder;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.io.OutputStream;
 import java.util.Arrays;
 
 import static org.junit.Assert.assertArrayEquals;
@@ -72,6 +74,35 @@ public class Id3WriterTest {
         byte[] tagged = java.nio.file.Files.readAllBytes(mp3.toPath());
         assertNull(frame(tagged, "APIC"));
         assertEquals(42, tagged[tagged.length - 1]);
+    }
+
+    @Test
+    public void writesTagsThroughDownloadStorageStreams() throws Exception {
+        FileDownloadStorage storage = new FileDownloadStorage(temporary.newFolder("storage"));
+        storage.prepare();
+        DownloadStorage.StoredFile mp3 = storage.create("stored.mp3", "audio/mpeg");
+        byte[] audio = new byte[]{5, 4, 3, 2, 1};
+        OutputStream output = mp3.openOutput();
+        output.write(audio);
+        output.close();
+
+        Song song = new Song();
+        song.name = "统一存储";
+        Id3Writer.writeTags(mp3, song, null);
+
+        InputStream input = mp3.openInput();
+        ByteArrayOutputStream taggedOutput = new ByteArrayOutputStream();
+        byte[] buffer = new byte[32];
+        int count;
+        while ((count = input.read(buffer)) != -1) {
+            taggedOutput.write(buffer, 0, count);
+        }
+        input.close();
+        byte[] tagged = taggedOutput.toByteArray();
+        assertArrayEquals(new byte[]{'I', 'D', '3'}, Arrays.copyOf(tagged, 3));
+        assertUtf16Payload(frame(tagged, "TIT2"), "统一存储");
+        assertArrayEquals(audio, Arrays.copyOfRange(tagged, tagged.length - audio.length,
+                tagged.length));
     }
 
     private static void assertUtf16Payload(byte[] frame, String text) throws Exception {

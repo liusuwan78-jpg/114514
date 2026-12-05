@@ -5,6 +5,8 @@ import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
 import java.nio.charset.Charset;
 import java.util.Calendar;
 
@@ -16,6 +18,28 @@ public final class Id3Writer {
     }
 
     public static void writeTags(File mp3, Song detail, byte[] cover) throws IOException {
+        byte[] original = readAll(new FileInputStream(mp3));
+        OutputStream out = new FileOutputStream(mp3, false);
+        try {
+            writeTags(original, detail, cover, out);
+        } finally {
+            out.close();
+        }
+    }
+
+    public static void writeTags(DownloadStorage.StoredFile mp3, Song detail, byte[] cover)
+            throws IOException {
+        byte[] original = readAll(mp3.openInput());
+        OutputStream out = mp3.openOutput();
+        try {
+            writeTags(original, detail, cover, out);
+        } finally {
+            out.close();
+        }
+    }
+
+    private static void writeTags(byte[] original, Song detail, byte[] cover, OutputStream out)
+            throws IOException {
         ByteArrayOutputStream frames = new ByteArrayOutputStream();
         if (notEmpty(detail.name)) {
             writeFrame(frames, "TIT2", utf16Text(detail.name));
@@ -48,15 +72,9 @@ public final class Id3Writer {
         tag.write(body);
         tag.write(new byte[padding]);
 
-        byte[] original = readAll(mp3);
         byte[] audio = stripId3(original);
-        FileOutputStream out = new FileOutputStream(mp3, false);
-        try {
-            out.write(tag.toByteArray());
-            out.write(audio);
-        } finally {
-            out.close();
-        }
+        out.write(tag.toByteArray());
+        out.write(audio);
     }
 
     static byte[] synchsafe(int size) {
@@ -110,8 +128,7 @@ public final class Id3Writer {
         out.write(payload);
     }
 
-    private static byte[] readAll(File file) throws IOException {
-        FileInputStream in = new FileInputStream(file);
+    private static byte[] readAll(InputStream in) throws IOException {
         try {
             ByteArrayOutputStream out = new ByteArrayOutputStream();
             byte[] buffer = new byte[65536];

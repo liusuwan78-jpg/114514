@@ -5,10 +5,12 @@ import android.app.AlertDialog;
 import android.content.DialogInterface;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.net.Uri;
 import android.os.Bundle;
 import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
+import android.provider.DocumentsContract;
 import android.util.SparseBooleanArray;
 import android.view.KeyEvent;
 import android.view.View;
@@ -28,6 +30,7 @@ import android.widget.Toast;
 import org.json.JSONObject;
 
 import java.io.File;
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -38,6 +41,9 @@ public class MainActivity extends Activity {
     }
 
     private static final int REQUEST_LOGIN = 41;
+    private static final int REQUEST_DOWNLOAD_TREE = 42;
+    private static final String PREF_DOWNLOAD_TREE_URI = "download_tree_uri";
+    private static final String PREF_DOWNLOAD_TREE_NAME = "download_tree_name";
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final ArrayList<Song> songs = new ArrayList<Song>();
@@ -141,7 +147,7 @@ public class MainActivity extends Activity {
                 showSettings();
             }
         });
-        appendLog("下载目录: " + getDownloadRoot().getAbsolutePath());
+        appendLog("下载目录: " + getDownloadLocationDescription());
     }
 
     private void updateMode(int position) {
@@ -439,13 +445,13 @@ public class MainActivity extends Activity {
         progressBar.setIndeterminate(false);
         progressBar.setProgress(0);
         updateControls();
-        final File outputDirectory = new File(getDownloadRoot(), sourceDirectory);
+        final DownloadStorage outputStorage = createDownloadStorage();
         final String quality = preferences.getString("level", "exhigh");
         final boolean withLyric = lyricCheckbox.isChecked();
         new Thread(new Runnable() {
             @Override
             public void run() {
-                Downloader downloader = new Downloader(api, outputDirectory, quality,
+                Downloader downloader = new Downloader(api, outputStorage, quality,
                         withLyric, new Downloader.Listener() {
                     @Override
                     public void onLog(final String message) {
@@ -472,7 +478,7 @@ public class MainActivity extends Activity {
 
                     @Override
                     public void onComplete(final int succeeded, final int total,
-                                           final File directory) {
+                                           final String directory) {
                         handler.post(new Runnable() {
                             @Override
                             public void run() {
@@ -481,13 +487,38 @@ public class MainActivity extends Activity {
                                 progressBar.setProgress(100);
                                 statusText.setText("完成：成功 " + succeeded + " / " + total);
                                 appendLog("完成：成功 " + succeeded + " / " + total
-                                        + "，保存在 " + directory.getAbsolutePath());
+                                        + "，保存在 " + directory);
                                 updateControls();
                                 new AlertDialog.Builder(MainActivity.this)
                                         .setTitle("下载完成")
                                         .setMessage("成功 " + succeeded + " / " + total
-                                                + "\n保存位置:\n" + directory.getAbsolutePath())
+                                                + "\n保存位置:\n" + directory)
                                         .setPositiveButton("知道了", null)
+                                        .show();
+                            }
+                        });
+                    }
+
+                    @Override
+                    public void onError(final String message) {
+                        handler.post(new Runnable() {
+                            @Override
+                            public void run() {
+                                busy = false;
+                                downloading = false;
+                                progressBar.setProgress(0);
+                                statusText.setText("下载失败：下载位置不可用");
+                                updateControls();
+                                new AlertDialog.Builder(MainActivity.this)
+                                        .setTitle("下载位置不可用")
+                                        .setMessage(message)
+                                        .setPositiveButton("重新设置", new DialogInterface.OnClickListener() {
+                                            @Override
+                                            public void onClick(DialogInterface dialog, int which) {
+                                                showDownloadLocationSettings();
+                                            }
+                                        })
+                                        .setNegativeButton("关闭", null)
                                         .show();
                             }
                         });
@@ -515,7 +546,9 @@ public class MainActivity extends Activity {
                 : ("higher".equals(level) ? "192k 较高" : "128k 标准");
         String login = preferences.getString("cookie", "").trim().length() == 0
                 ? "账号登录" : "账号登录（已保存登录状态）";
-        String[] items = {login, "音质：" + quality, "手动填写 Cookie", "保存位置", "关于"};
+        String location = hasCustomDownloadLocation() ? "自定义目录" : "默认目录";
+        String[] items = {login, "音质：" + quality, "手动填写 Cookie",
+                "下载位置：" + location, "关于"};
         new AlertDialog.Builder(this)
                 .setTitle("设置")
                 .setItems(items, new DialogInterface.OnClickListener() {
@@ -528,7 +561,7 @@ public class MainActivity extends Activity {
                         } else if (which == 2) {
                             showCookieSettings();
                         } else if (which == 3) {
-                            showSaveLocation();
+                            showDownloadLocationSettings();
                         } else {
                             showAbout();
                         }
@@ -543,18 +576,50 @@ public class MainActivity extends Activity {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
-        if (requestCode != REQUEST_LOGIN || resultCode != RESULT_OK || data == null) {
+        if (requestCode == REQUEST_LOGIN) {
+            if (resultCode != RESULT_OK || data == null) {
+                return;
+            }
+            String cookie = data.getStringExtra(LoginActivity.EXTRA_COOKIE);
+            if (cookie == null || cookie.length() == 0) {
+                return;
+            }
+            preferences.edit().putString("cookie", cookie).apply();
+            api.setCookie(cookie);
+            statusText.setText("账号登录成功");
+            appendLog("账号登录成功，登录状态已自动保存");
+            toast("登录状态已保存");
             return;
         }
-        String cookie = data.getStringExtra(LoginActivity.EXTRA_COOKIE);
-        if (cookie == null || cookie.length() == 0) {
+        if (requestCode != REQUEST_DOWNLOAD_TREE || resultCode != RESULT_OK || data == null) {
             return;
         }
-        preferences.edit().putString("cookie", cookie).apply();
-        api.setCookie(cookie);
-        statusText.setText("账号登录成功");
-        appendLog("账号登录成功，登录状态已自动保存");
-        toast("登录状态已保存");
+        Uri treeUri = data.getData();
+        if (treeUri == null) {
+            showError(new IOException("系统目录选择器没有返回目录，请重新选择"));
+            return;
+        }
+        int requiredFlags = Intent.FLAG_GRANT_READ_URI_PERMISSION
+                | Intent.FLAG_GRANT_WRITE_URI_PERMISSION;
+        int takeFlags = data.getFlags() & requiredFlags;
+        if (takeFlags != requiredFlags) {
+            showError(new IOException("所选目录未授予完整读写权限，请重新选择手机或 SD 卡目录"));
+            return;
+        }
+        try {
+            getContentResolver().takePersistableUriPermission(treeUri, takeFlags);
+            String name = DocumentsContract.getTreeDocumentId(treeUri);
+            preferences.edit()
+                    .putString(PREF_DOWNLOAD_TREE_URI, treeUri.toString())
+                    .putString(PREF_DOWNLOAD_TREE_NAME, name)
+                    .apply();
+            appendLog("下载位置已更改: " + name + "\n" + treeUri);
+            toast("下载位置已保存，重启后仍可写入");
+        } catch (Exception error) {
+            String detail = error.getMessage();
+            showError(new IOException("保存下载位置授权失败，请重新选择目录"
+                    + (detail == null || detail.length() == 0 ? "" : ": " + detail)));
+        }
     }
 
     private void showQualitySettings() {
@@ -605,20 +670,78 @@ public class MainActivity extends Activity {
                 .show();
     }
 
-    private void showSaveLocation() {
-        new AlertDialog.Builder(this)
-                .setTitle("保存位置")
-                .setMessage(getDownloadRoot().getAbsolutePath()
-                        + "\n\n每批歌曲放在对应的来源分类文件夹中，无需存储权限。"
-                        + "可使用文件管理器进入此目录。")
-                .setPositiveButton("知道了", null)
-                .show();
+    private void showDownloadLocationSettings() {
+        String message = getDownloadLocationDescription()
+                + "\n\n每批歌曲和对应的 .lrc 歌词都会放在来源分类子目录中。"
+                + "\n可通过系统目录选择器选择手机或 SD 卡目录，读写授权会持久保存。";
+        if (hasCustomDownloadLocation()) {
+            message += "\n\n若授权失效或目录被删除，下载会明确报错，不会自动改存到默认目录。";
+        } else {
+            message += "\n\n当前默认目录无需存储权限。";
+        }
+        AlertDialog.Builder builder = new AlertDialog.Builder(this)
+                .setTitle("下载位置")
+                .setMessage(message)
+                .setPositiveButton("选择目录", new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface dialog, int which) {
+                        chooseDownloadLocation();
+                    }
+                })
+                .setNegativeButton("取消", null);
+        if (hasCustomDownloadLocation()) {
+            builder.setNeutralButton("恢复默认", new DialogInterface.OnClickListener() {
+                @Override
+                public void onClick(DialogInterface dialog, int which) {
+                    preferences.edit()
+                            .remove(PREF_DOWNLOAD_TREE_URI)
+                            .remove(PREF_DOWNLOAD_TREE_NAME)
+                            .apply();
+                    appendLog("已恢复默认下载目录: " + getDownloadRoot().getAbsolutePath());
+                    toast("已恢复默认下载位置");
+                }
+            });
+        }
+        builder.show();
+    }
+
+    private void chooseDownloadLocation() {
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
+                | Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
+                | Intent.FLAG_GRANT_PREFIX_URI_PERMISSION);
+        try {
+            startActivityForResult(intent, REQUEST_DOWNLOAD_TREE);
+        } catch (Exception error) {
+            showError(new IOException("无法打开系统目录选择器，请检查系统文档管理功能是否可用"));
+        }
+    }
+
+    private DownloadStorage createDownloadStorage() {
+        String treeUri = preferences.getString(PREF_DOWNLOAD_TREE_URI, "");
+        if (treeUri.trim().length() == 0) {
+            return new FileDownloadStorage(new File(getDownloadRoot(), sourceDirectory));
+        }
+        return new SafDownloadStorage(getContentResolver(), Uri.parse(treeUri), sourceDirectory);
+    }
+
+    private boolean hasCustomDownloadLocation() {
+        return preferences.getString(PREF_DOWNLOAD_TREE_URI, "").trim().length() > 0;
+    }
+
+    private String getDownloadLocationDescription() {
+        if (!hasCustomDownloadLocation()) {
+            return getDownloadRoot().getAbsolutePath();
+        }
+        String name = preferences.getString(PREF_DOWNLOAD_TREE_NAME, "自定义目录");
+        return name + "\n" + preferences.getString(PREF_DOWNLOAD_TREE_URI, "");
     }
 
     private void showAbout() {
         new AlertDialog.Builder(this)
                 .setTitle("关于")
-                .setMessage("网易云音乐下载器 Android v1.1.0\n\n"
+                .setMessage("网易云音乐下载器 Android v1.2.0\n\n"
                         + "支持搜索、单曲、歌手、歌单、榜单和每日推荐。\n"
                         + "请仅下载您有权保存和使用的音乐。")
                 .setPositiveButton("知道了", null)

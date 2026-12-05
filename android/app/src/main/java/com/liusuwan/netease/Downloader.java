@@ -4,9 +4,9 @@ import org.json.JSONObject;
 
 import java.io.ByteArrayOutputStream;
 import java.io.File;
-import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.IOException;
+import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.util.List;
@@ -16,34 +16,42 @@ public class Downloader {
     public interface Listener {
         void onLog(String message);
         void onProgress(int current, int total, String songName);
-        void onComplete(int succeeded, int total, File outputDirectory);
+        void onComplete(int succeeded, int total, String outputDirectory);
+        void onError(String message);
     }
 
     private final NeteaseApi api;
-    private final File outputDirectory;
+    private final DownloadStorage storage;
     private final String level;
     private final boolean withLyric;
     private final Listener listener;
 
     public Downloader(NeteaseApi api, File outputDirectory, String level,
                       boolean withLyric, Listener listener) {
+        this(api, new FileDownloadStorage(outputDirectory), level, withLyric, listener);
+    }
+
+    public Downloader(NeteaseApi api, DownloadStorage storage, String level,
+                      boolean withLyric, Listener listener) {
         this.api = api;
-        this.outputDirectory = outputDirectory;
+        this.storage = storage;
         this.level = level;
         this.withLyric = withLyric;
         this.listener = listener;
     }
 
     public void download(List<Song> songs) {
-        if (!outputDirectory.exists() && !outputDirectory.mkdirs()
-                && !outputDirectory.isDirectory()) {
-            listener.onLog("[错误] 无法创建目录: " + outputDirectory.getAbsolutePath());
-            listener.onComplete(0, songs.size(), outputDirectory);
+        try {
+            storage.prepare();
+        } catch (Exception error) {
+            String text = "下载位置不可用: " + message(error);
+            listener.onLog("[错误] " + text);
+            listener.onError(text);
             return;
         }
         int succeeded = 0;
         int total = songs.size();
-        listener.onLog("开始下载 " + total + " 首 → " + outputDirectory.getAbsolutePath()
+        listener.onLog("开始下载 " + total + " 首 → " + storage.getDisplayName()
                 + "（歌词: " + (withLyric ? "是" : "否") + "）");
         for (int i = 0; i < total; i++) {
             Song song = songs.get(i);
@@ -57,7 +65,7 @@ public class Downloader {
             }
             listener.onProgress(i + 1, total, song.name);
         }
-        listener.onComplete(succeeded, total, outputDirectory);
+        listener.onComplete(succeeded, total, storage.getDisplayName());
     }
 
     private boolean downloadOne(Song listedSong) throws Exception {
@@ -93,13 +101,16 @@ public class Downloader {
             format = "mp3";
         }
         String filename = FileRules.buildFilename(song.name, song.artists) + "." + format;
-        File destination = new File(outputDirectory, filename);
-        if (destination.exists() && destination.length() > 1024) {
+        DownloadStorage.StoredFile destination = storage.find(filename);
+        if (destination != null && destination.length() > 1024) {
             listener.onLog("已存在，跳过: " + filename);
             if (withLyric) {
                 saveLyricFor(song.id, destination);
             }
             return true;
+        }
+        if (destination == null) {
+            destination = storage.create(filename, FileRules.documentMimeType(filename));
         }
 
         int bitrate = info.optInt("br", 0) / 1000;
@@ -124,10 +135,10 @@ public class Downloader {
         return true;
     }
 
-    private boolean downloadStream(String address, File destination) {
+    private boolean downloadStream(String address, DownloadStorage.StoredFile destination) {
         for (int attempt = 0; attempt < 3; attempt++) {
             HttpURLConnection connection = null;
-            FileOutputStream output = null;
+            OutputStream output = null;
             try {
                 connection = open(address, 60000);
                 int status = connection.getResponseCode();
@@ -135,7 +146,7 @@ public class Downloader {
                     throw new IOException("HTTP " + status);
                 }
                 InputStream input = connection.getInputStream();
-                output = new FileOutputStream(destination, false);
+                output = destination.openOutput();
                 byte[] buffer = new byte[65536];
                 long received = 0;
                 int count;
@@ -169,19 +180,22 @@ public class Downloader {
         return false;
     }
 
-    private void saveLyricFor(long songId, File audioFile) {
-        File lyricFile = new File(outputDirectory,
-                FileRules.lyricPath(audioFile.getName()));
-        if (lyricFile.exists() && lyricFile.length() > 10) {
-            return;
-        }
+    private void saveLyricFor(long songId, DownloadStorage.StoredFile audioFile) {
         try {
+            String lyricName = FileRules.lyricPath(audioFile.getName());
+            DownloadStorage.StoredFile lyricFile = storage.find(lyricName);
+            if (lyricFile != null && lyricFile.length() > 10) {
+                return;
+            }
             String lyric = api.getLyric(songId);
             if (lyric == null || lyric.trim().length() == 0) {
                 listener.onLog("无可用歌词: " + audioFile.getName());
                 return;
             }
-            FileOutputStream out = new FileOutputStream(lyricFile, false);
+            if (lyricFile == null) {
+                lyricFile = storage.create(lyricName, FileRules.documentMimeType(lyricName));
+            }
+            OutputStream out = lyricFile.openOutput();
             try {
                 out.write(new byte[]{(byte) 0xef, (byte) 0xbb, (byte) 0xbf});
                 out.write(lyric.replace("\r\n", "\n").getBytes("UTF-8"));

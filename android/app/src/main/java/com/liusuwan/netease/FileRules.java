@@ -1,5 +1,7 @@
 package com.liusuwan.netease;
 
+import java.util.Locale;
+
 public final class FileRules {
     private FileRules() {
     }
@@ -42,5 +44,17 @@ public final class FileRules {
         int dot = audioFilename.lastIndexOf('.');
         String base = dot >= 0 ? audioFilename.substring(0, dot) : audioFilename;
         return base + ".lrc";
+    }
+
+    public static String documentMimeType(String filename) {
+        String lower = filename.toLowerCase(Locale.US);
+        if (lower.endsWith(".mp3")) {
+            return "audio/mpeg";
+        }
+        if (lower.endsWith(".flac")) {
+            return "audio/flac";
+        }
+        // text/plain 可能被存储提供者补上 .txt；专用歌词类型不声明默认扩展名。
+        return "text/x-lrc";
     }
 }

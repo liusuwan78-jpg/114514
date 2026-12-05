@@ -33,6 +33,14 @@ public class FileRulesTest {
         assertTrue(FileRules.lyricPath("歌曲.flac").endsWith(".lrc"));
     }
 
+    @Test
+    public void preservesLyricExtensionWhenCreatingSafDocument() {
+        assertEquals("text/x-lrc", FileRules.documentMimeType("歌曲.lrc"));
+        assertEquals("text/x-lrc", FileRules.documentMimeType("歌曲.LRC"));
+        assertEquals("audio/mpeg", FileRules.documentMimeType("歌曲.mp3"));
+        assertEquals("audio/flac", FileRules.documentMimeType("歌曲.flac"));
+    }
+
     private static String repeat(char value, int count) {
         StringBuilder result = new StringBuilder();
         for (int i = 0; i < count; i++) {
