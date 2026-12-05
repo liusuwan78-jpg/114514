@@ -35,6 +35,9 @@ jobs:
 
       - name: 安装 Android SDK 命令行工具
         uses: android-actions/setup-android@v3
+        with:
+          packages: "platform-tools"
+          log-accepted-android-sdk-licenses: false
 
       - name: 配置 Android SDK
         run: |
