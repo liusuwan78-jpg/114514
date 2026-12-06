@@ -82,9 +82,13 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
+          $guiName = "小云下载"
           $pyiArgs = @(
             "--onefile", "--windowed", "--clean", "--noconfirm",
-            "--name", "netease_gui",
+            "--name", $guiName,
+            "--icon", "assets/app.ico",
+            "--version-file", "assets/version_info.txt",
+            "--add-data", "assets/app.ico;.",
             "--add-data", "cacert.pem;.",
             "netease_gui.py"
           )
@@ -93,7 +97,7 @@ jobs:
           }
           & C:\Python34\python.exe -m PyInstaller @pyiArgs
           if ($LASTEXITCODE -ne 0) { throw "GUI 打包失败" }
-          if (-not (Test-Path ".\dist\netease_gui.exe")) { throw "未生成 GUI exe" }
+          if (-not (Test-Path ".\dist\$guiName.exe")) { throw "未生成 GUI exe" }
 
       - name: 安装 .NET 8 SDK
         uses: actions/setup-dotnet@v4
@@ -106,24 +110,24 @@ jobs:
           $ErrorActionPreference = "Stop"
           dotnet publish .\windows_login\NetEaseLogin.csproj --configuration Release --runtime win-x86 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true --output .\dist\modern
           if ($LASTEXITCODE -ne 0) { throw "登录助手构建失败" }
-          Copy-Item .\dist\netease_gui.exe .\dist\modern\netease_gui.exe
+          Copy-Item ".\dist\小云下载.exe" ".\dist\modern\小云下载.exe"
           Remove-Item .\dist\modern\*.pdb, .\dist\modern\*.xml -Force -ErrorAction SilentlyContinue
           $p = Start-Process .\dist\modern\NetEaseLogin.exe -ArgumentList "--check-runtime" -Wait -PassThru -NoNewWindow
           if ($p.ExitCode -ne 0) { throw "WebView2 Runtime 检查失败（code=$($p.ExitCode)）" }
-          Compress-Archive -Path .\dist\modern\* -DestinationPath .\dist\netease_gui-win10-11.zip -Force
-          Get-Item .\dist\modern\NetEaseLogin.exe, .\dist\netease_gui-win10-11.zip | Select-Object Name, Length
+          Compress-Archive -Path .\dist\modern\* -DestinationPath ".\dist\小云下载-win10-11.zip" -Force
+          Get-Item .\dist\modern\NetEaseLogin.exe, ".\dist\小云下载-win10-11.zip" | Select-Object Name, Length
 
       - name: 检查产物
         shell: pwsh
         run: |
-          Get-Item .\dist\netease_downloader.exe, .\dist\netease_gui.exe | Select-Object Name, Length
+          Get-Item .\dist\netease_downloader.exe, ".\dist\小云下载.exe" | Select-Object Name, Length
           & .\dist\netease_downloader.exe --version
           if ($LASTEXITCODE -ne 0) { throw "exe 启动失败" }
 
       - name: GUI 启动冒烟测试
         shell: pwsh
         run: |
-          foreach ($gui in @(".\dist\netease_gui.exe", ".\dist\modern\netease_gui.exe")) {
+          foreach ($gui in @(".\dist\小云下载.exe", ".\dist\modern\小云下载.exe")) {
             $p = Start-Process $gui -PassThru
             Start-Sleep -Seconds 10
             $p.Refresh()
@@ -178,15 +182,15 @@ jobs:
           name: netease_downloader-win-xp
           path: |
             dist/netease_downloader.exe
-            dist/netease_gui.exe
+            dist/小云下载.exe
           if-no-files-found: error
           retention-days: 30
 
       - name: 上传现代版压缩包
         uses: actions/upload-artifact@v4
         with:
-          name: netease_gui-win10-11
-          path: dist/netease_gui-win10-11.zip
+          name: xiaoyun-download-win10-11
+          path: dist/小云下载-win10-11.zip
           if-no-files-found: error
           retention-days: 30
 
@@ -195,11 +199,11 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v4.1.0
-          name: 网易云音乐下载器 v4.1.0（XP 兼容 + Win10/11 自动登录）
+          name: 小云下载 v4.1.0（XP 兼容 + Win10/11 自动登录）
           body: |
             ## Win10/11 现代版（支持账号登录）
 
-            下载 `netease_gui-win10-11.zip` 并完整解压，保持 `NetEaseLogin.exe` 与 `netease_gui.exe` 在同一目录，然后运行 `netease_gui.exe`：
+            下载 `小云下载-win10-11.zip` 并完整解压，保持 `NetEaseLogin.exe` 与 `小云下载.exe` 在同一目录，然后运行 `小云下载.exe`：
 
             - 设置 → **账号登录**：在应用内网易云官方页面登录，自动提取并保存 Cookie
             - 设置 → **手动填写 Cookie**：保留手动登录方式
@@ -209,7 +213,7 @@ jobs:
 
             ## Windows XP 兼容版
 
-            直接下载 `netease_gui.exe`，双击即可，无需命令行：
+            直接下载 `小云下载.exe`，双击即可，无需命令行：
 
             - **32 位单文件 exe**，Windows XP SP3 / Win7 / Win8 / Win10 / Win11 通用
             - 保留手动填写 Cookie，不包含现代版登录助手
@@ -219,8 +223,8 @@ jobs:
 
             若杀毒软件误报，添加信任即可（PyInstaller 打包程序的常见误报）。
           files: |
-            dist/netease_gui-win10-11.zip
-            dist/netease_gui.exe
+            dist/小云下载-win10-11.zip
+            dist/小云下载.exe
             dist/netease_downloader.exe
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

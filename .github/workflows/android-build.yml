@@ -68,8 +68,8 @@ jobs:
         if: startsWith(github.ref, 'refs/heads/main')
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: android-v1.2.0
-          name: 网易云音乐下载器 Android v1.2.0
+          tag_name: android-v1.3.0
+          name: 小云下载 Android v1.3.0
           body: |
             ## 安卓图形界面版
 
