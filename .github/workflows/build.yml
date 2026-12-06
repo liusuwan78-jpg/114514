@@ -117,13 +117,17 @@ jobs:
           Remove-Item .\dist\modern\*.pdb, .\dist\modern\*.xml -Force -ErrorAction SilentlyContinue
           $p = Start-Process .\dist\modern\NetEaseLogin.exe -ArgumentList "--check-runtime" -Wait -PassThru -NoNewWindow
           if ($p.ExitCode -ne 0) { throw "WebView2 Runtime 检查失败（code=$($p.ExitCode)）" }
-          Compress-Archive -Path .\dist\modern\* -DestinationPath ".\dist\小云下载-win10-11.zip" -Force
-          Get-Item .\dist\modern\NetEaseLogin.exe, ".\dist\小云下载-win10-11.zip" | Select-Object Name, Length
+          Compress-Archive -Path .\dist\modern\* -DestinationPath ".\dist\xiaoyun-download-win10-11.zip" -Force
+          Get-Item .\dist\modern\NetEaseLogin.exe, ".\dist\xiaoyun-download-win10-11.zip" | Select-Object Name, Length
 
       - name: 检查产物
         shell: pwsh
         run: |
+          $ErrorActionPreference = "Stop"
           Get-Item .\dist\netease_downloader.exe, ".\dist\小云下载.exe" | Select-Object Name, Length
+          # GitHub Releases 的资产名不支持中文，故 XP 单文件也打成 ASCII 名的 zip，
+          # zip 内的 exe 仍为「小云下载.exe」，解压后桌面显示中文名。
+          Compress-Archive -Path ".\dist\小云下载.exe" -DestinationPath ".\dist\xiaoyun-download-xp.zip" -Force
           & .\dist\netease_downloader.exe --version
           if ($LASTEXITCODE -ne 0) { throw "exe 启动失败" }
 
@@ -193,7 +197,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: xiaoyun-download-win10-11
-          path: dist/小云下载-win10-11.zip
+          path: dist/xiaoyun-download-win10-11.zip
           if-no-files-found: error
           retention-days: 30
 
@@ -206,7 +210,7 @@ jobs:
           body: |
             ## Win10/11 现代版（支持账号登录）
 
-            下载 `小云下载-win10-11.zip` 并完整解压，保持 `NetEaseLogin.exe` 与 `小云下载.exe` 在同一目录，然后运行 `小云下载.exe`：
+            下载 `xiaoyun-download-win10-11.zip` 并完整解压，保持 `NetEaseLogin.exe` 与 `小云下载.exe` 在同一目录，然后运行 `小云下载.exe`：
 
             - 设置 → **账号登录**：在应用内网易云官方页面登录，自动提取并保存 Cookie
             - 设置 → **手动填写 Cookie**：保留手动登录方式
@@ -216,7 +220,7 @@ jobs:
 
             ## Windows XP 兼容版
 
-            直接下载 `小云下载.exe`，双击即可，无需命令行：
+            下载 `xiaoyun-download-xp.zip`，解压后得到 `小云下载.exe`，双击即可，无需命令行：
 
             - **32 位单文件 exe**，Windows XP SP3 / Win7 / Win8 / Win10 / Win11 通用
             - 保留手动填写 Cookie，不包含现代版登录助手
@@ -224,10 +228,12 @@ jobs:
 
             `netease_downloader.exe` 为原命令行版本。
 
+            首次启动需输入激活码，激活码可加入 QQ 群 1002946359 获取。
+
             若杀毒软件误报，添加信任即可（PyInstaller 打包程序的常见误报）。
           files: |
-            dist/小云下载-win10-11.zip
-            dist/小云下载.exe
+            dist/xiaoyun-download-win10-11.zip
+            dist/xiaoyun-download-xp.zip
             dist/netease_downloader.exe
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
