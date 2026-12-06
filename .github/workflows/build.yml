@@ -82,10 +82,11 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          $guiName = "小云下载"
+          # 注意：PyInstaller 3.4 / Python 3.4 写 spec 时用系统默认编码，无法处理中文 --name。
+          # 因此先用 ASCII 名打包，再重命名为「小云下载.exe」（图标与文件版本信息不受影响）。
           $pyiArgs = @(
             "--onefile", "--windowed", "--clean", "--noconfirm",
-            "--name", $guiName,
+            "--name", "netease_gui",
             "--icon", "assets/app.ico",
             "--version-file", "assets/version_info.txt",
             "--add-data", "assets/app.ico;.",
@@ -97,7 +98,9 @@ jobs:
           }
           & C:\Python34\python.exe -m PyInstaller @pyiArgs
           if ($LASTEXITCODE -ne 0) { throw "GUI 打包失败" }
-          if (-not (Test-Path ".\dist\$guiName.exe")) { throw "未生成 GUI exe" }
+          if (-not (Test-Path ".\dist\netease_gui.exe")) { throw "未生成 GUI exe" }
+          Rename-Item -Path ".\dist\netease_gui.exe" -NewName "小云下载.exe" -Force
+          if (-not (Test-Path ".\dist\小云下载.exe")) { throw "未生成 小云下载.exe" }
 
       - name: 安装 .NET 8 SDK
         uses: actions/setup-dotnet@v4
