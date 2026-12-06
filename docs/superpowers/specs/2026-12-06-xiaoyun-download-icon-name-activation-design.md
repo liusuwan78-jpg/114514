@@ -2,7 +2,7 @@
 
 - 日期：2026-12-06
 - 分支基线：`origin/main`（GUI 与安卓源码所在分支）
-- 状态：待用户审阅
+- 状态：已获用户批准
 
 ## 1. 背景与目标
 
@@ -51,12 +51,12 @@
 ### 4.1 源图
 - 用户在对话中提供的图标：**白色圆角方形底 + 深灰色向下下载箭头（含底部横线）+ 右下角红色圆形音符徽章**。
 - 该内联图未自动落盘到工作区。实施时用 **Pillow 按图精确复刻**一张 1024×1024 高分辨率源图，保存为 `assets/icon_source.png`；复刻后先生成预览给用户确认还原度。若用户随后提供原图文件，则以原图为准替换。
-- 若复刻，配色取近似值：背景白 `#FFFFFF`（圆角半径约 22%）、箭头深灰 `#424242`、徽章红 `#E53935`、音符白 `#FFFFFF`。最终以预览确认为准。
+- 复刻配色：背景白 `#FFFFFF`（圆角半径约 22%）、箭头深灰 `#444444`、徽章红、音符白。
 
 ### 4.2 Windows
-- 由源图生成多尺寸 `app.ico`（16/32/48/256 px，含 alpha），放仓库根 `assets/app.ico`。
+- 由源图生成多尺寸 `app.ico`（16/32/48/256 px，含 alpha），放仓库 `assets/app.ico`。
 - PyInstaller 打包加 `--icon assets/app.ico`。
-- 同时设置 exe 文件版本信息（FileDescription / ProductName =「小云下载」），使资源管理器中悬停/属性显示正确名称。
+- 同时设置 exe 文件版本信息（FileDescription / ProductName =「小云下载」）。
 
 ### 4.3 安卓
 - 由源图生成 `ic_launcher.png` 与 `ic_launcher_round.png`，放入：
@@ -107,9 +107,9 @@
 ### 6.4 重置激活
 - 两端主界面菜单/设置中加一项 **「重置激活」**：
   - 点击后确认对话框 → 清除本地 `activated` 标记 → 提示"已重置，下次启动需重新激活"。
-  - 不立即退出；下次启动时重新触发激活框。（实现可选：重置后立即关闭主界面并重新走启动流程，或仅清除标记等下次启动。取后者，更简单。）
+  - 不立即退出；下次启动时重新触发激活框。
 - Windows：菜单项加入现有「设置」菜单。
-- 安卓：`MainActivity` 无选项菜单，设置入口是界面按钮弹出的 `AlertDialog` 列表（`showSettings`，items 含登录/音质/Cookie/下载位置/关于）。在该列表中新增一项「重置激活」，点击后确认并清除 `settings` 中的 `activated`。
+- 安卓：`MainActivity` 无选项菜单，设置入口是界面按钮弹出的 `AlertDialog` 列表（`showSettings`），在该列表中新增一项「重置激活」。
 
 ### 6.5 错误与边界
 - 输入去空白后比较，避免空格误判。
@@ -120,40 +120,29 @@
 ## 7. 构建配置变更
 
 ### 7.1 Windows（`.github/workflows/build.yml`）
-- GUI 打包步骤：`--name "小云下载"`、追加 `--icon assets/app.ico`、追加 `--version-file assets/version_info.txt`（生成版本信息文件，设 FileDescription/ProductName=小云下载）。
-- 产物名相应变为 `dist/小云下载.exe`；后续 `Copy-Item` 到 modern 目录、zip 步骤里的文件名同步更新。
-- `assets/` 目录纳入仓库（`app.ico`、`icon_source.png`、`version_info.txt`）。
+- GUI 打包步骤：`--name "小云下载"`、追加 `--icon assets/app.ico`、追加 `--version-file assets/version_info.txt`、追加 `--add-data assets/app.ico;.`（窗口图标运行时使用）。
+- 产物名相应变为 `dist/小云下载.exe`；后续 `Copy-Item`、zip（`小云下载-win10-11.zip`）、artifact、Release 文案同步更新。
 
 ### 7.2 安卓（`android/`）
-- `app/build.gradle`：`versionCode` 4、`versionName "1.3.0"`（加激活功能算一次小版本）。
+- `app/build.gradle`：`versionCode` 4、`versionName "1.3.0"`。
 - `AndroidManifest.xml`：加 `android:icon` / `android:roundIcon`。
 - 新增 `res/mipmap-*/` 图标资源。
+- `android-build.yml`：Release 标题/tag 同步为 v1.3.0。
 
 ## 8. 分支与提交策略
-- 从 `origin/main` 拉新分支（如 `feat/xiaoyun-icon-activation`）实施，不直接改 `main`。
-- 当前 `trae/agent-KQEVn8` 分支（CLI 版）不动。
-- 是否提交 / 推送 / 触发构建：实施完成后征求用户同意，不擅自推送。
+- 从 `origin/main` 拉新分支 `feat/xiaoyun-icon-activation` 实施，不直接改 `main`。
+- 是否合并到 `main` / 触发构建：由用户明确指示。
 
 ## 9. 验收标准
 1. Windows：exe 文件图标为用户提供的图标；窗口标题为「小云下载」；资源管理器属性显示「小云下载」。
-2. Windows：首次启动（配置无 `activated`）弹出激活框；输入 `1002946359` 成功进入；输错提示 QQ 群并留在框内；取消则退出。
+2. Windows：首次启动弹出激活框；输入 `1002946359` 成功进入；输错提示 QQ 群并留在框内；取消则退出。
 3. Windows：激活成功后重启，不再弹框；点「设置 → 重置激活」后重启再次弹框。
 4. 安卓：桌面图标为用户提供的图标；桌面名称为「小云下载」。
-5. 安卓：首次启动弹激活框，行为同 Windows 第 2、3 条（重置入口在选项菜单）。
-6. 激活码、QQ 群号在所有提示中均为 `1002946359`，无错别字。
+5. 安卓：首次启动弹激活框，行为同 Windows 第 2、3 条（重置入口在设置列表）。
+6. 激活码、QQ 群号在所有提示中均为 `1002946359`。
 7. 不破坏现有下载/登录功能；现有配置字段不丢失。
 
-## 10. 待确认 / 风险
-- **图标源图**：内联图未落盘，采用 Pillow 复刻；需用户确认复刻预览。若用户提供原图则替换。
-- **Windows 绿色版无安装程序**：桌面不会自动生成快捷方式，"桌面图标"体现为 exe 自身图标 + 窗口标题栏图标 + 名称。已与用户确认（用户选择"改 exe 图标 + 名称"）。
-- **版本号**：安卓 1.2.0 → 1.3.0、Windows 保留 4.1.0（仅改显示名），如用户要求可调整。
-- 本环境为 Linux，无法实际运行 Windows exe 或安卓模拟器做端到端验证；将通过代码审查 + 本地可执行的静态检查（Python 语法编译、Gradle 配置 lint）保证，并在 CI 配置层面确保产物正确。
-
-## 11. 实施顺序（草案，待 writing-plans 细化）
-1. 切换到 main 新分支。
-2. 复刻图标 → 生成预览请用户确认。
-3. 生成 `app.ico` + 安卓 mipmap + `version_info.txt`。
-4. 改 Windows：标题/名称/激活框/重置菜单/构建配置。
-5. 改安卓：app_name/manifest 图标/激活 Dialog/重置菜单/版本号。
-6. 静态检查（py_compile、gradle 配置）。
-7. 汇总变更，请用户审阅；按需提交/推送/触发 CI 构建。
+## 10. 风险与限制
+- 内联图标未落盘，采用 Pillow 复刻；已获用户确认。
+- Windows 绿色版无安装程序，"桌面图标"体现为 exe 自身图标 + 窗口标题栏图标 + 名称。
+- 本环境为 Linux，无法实际运行 Windows exe 或安卓模拟器做端到端验证；通过静态检查 + CI 构建验证。
