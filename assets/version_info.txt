@@ -1,8 +1,8 @@
 # PyInstaller version-info (ASCII-safe, Chinese via \u escapes for Py3.4 compat)
 VSVersionInfo(
   ffi=FixedFileInfo(
-    filevers=(4, 1, 0, 0),
-    prodvers=(4, 1, 0, 0),
+    filevers=(5, 0, 0, 0),
+    prodvers=(5, 0, 0, 0),
     mask=0x3f,
     flags=0x0,
     OS=0x40004,
@@ -17,11 +17,11 @@ VSVersionInfo(
         u'080404B0',
         [StringStruct(u'CompanyName', u'\u5c0f\u4e91\u4e0b\u8f7d'),
         StringStruct(u'FileDescription', u'\u5c0f\u4e91\u4e0b\u8f7d'),
-        StringStruct(u'FileVersion', u'4.1.0'),
+        StringStruct(u'FileVersion', u'5.0.0'),
         StringStruct(u'InternalName', u'\u5c0f\u4e91\u4e0b\u8f7d'),
         StringStruct(u'OriginalFilename', u'\u5c0f\u4e91\u4e0b\u8f7d.exe'),
         StringStruct(u'ProductName', u'\u5c0f\u4e91\u4e0b\u8f7d'),
-        StringStruct(u'ProductVersion', u'4.1.0')])
+        StringStruct(u'ProductVersion', u'5.0.0')])
       ]),
     VarFileInfo([VarStruct(u'Translation', [2052, 1200])])
   ]

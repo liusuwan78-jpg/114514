@@ -1,6 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <style name="AppTheme" parent="android:Theme.Holo.Light">
-        <item name="android:windowBackground">#FFFFFF</item>
+        <item name="android:windowBackground">@color/light_window_bg</item>
+    </style>
+
+    <style name="AppTheme.Dark" parent="android:Theme.Holo">
+        <item name="android:windowBackground">@color/dark_window_bg</item>
     </style>
 </resources>

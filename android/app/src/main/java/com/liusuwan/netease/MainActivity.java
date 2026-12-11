@@ -5,6 +5,12 @@ import android.app.AlertDialog;
 import android.content.DialogInterface;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.res.ColorStateList;
+import android.graphics.Bitmap;
+import android.graphics.Color;
+import android.graphics.drawable.BitmapDrawable;
+import android.graphics.drawable.Drawable;
+import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.Environment;
@@ -13,16 +19,19 @@ import android.os.Looper;
 import android.provider.DocumentsContract;
 import android.util.SparseBooleanArray;
 import android.view.KeyEvent;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.inputmethod.EditorInfo;
 import android.widget.AdapterView;
-import android.widget.ArrayAdapter;
 import android.widget.Button;
 import android.widget.CheckBox;
 import android.widget.CompoundButton;
 import android.widget.EditText;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
 import android.widget.ListView;
 import android.widget.ProgressBar;
+import android.widget.ScrollView;
 import android.widget.Spinner;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -30,7 +39,9 @@ import android.widget.Toast;
 import org.json.JSONObject;
 
 import java.io.File;
+import java.io.FileOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -42,6 +53,7 @@ public class MainActivity extends Activity {
 
     private static final int REQUEST_LOGIN = 41;
     private static final int REQUEST_DOWNLOAD_TREE = 42;
+    private static final int REQUEST_PICK_WALLPAPER = 43;
     private static final String PREF_DOWNLOAD_TREE_URI = "download_tree_uri";
     private static final String PREF_DOWNLOAD_TREE_NAME = "download_tree_name";
     private static final String ACTIVATION_CODE = "1002946359";
@@ -52,6 +64,7 @@ public class MainActivity extends Activity {
     private final ArrayList<Song> songs = new ArrayList<Song>();
     private SharedPreferences preferences;
     private NeteaseApi api;
+    private Appearance.Palette palette;
     private Spinner modeSpinner;
     private EditText keywordInput;
     private Button actionButton;
@@ -64,8 +77,25 @@ public class MainActivity extends Activity {
     private ProgressBar progressBar;
     private TextView statusText;
     private TextView logText;
-    private ArrayAdapter<String> songAdapter;
+    private ScrollView logScroll;
+    private ImageView wallpaperImage;
+    private View wallpaperScrim;
+    private LinearLayout splitContainer;
+    private LinearLayout listContainer;
+    private LinearLayout panelContainer;
+    private View splitHandle;
+    private LinearLayout previewContainer;
+    private LinearLayout commentContainer;
+    private ImageView coverImage;
+    private TextView panelTitle;
+    private TextView panelArtist;
+    private TextView panelAlbum;
+    private TextView commentText;
+    private SongAdapter songAdapter;
     private String sourceDirectory = "搜索";
+    private String pendingWallpaperTheme = "light";
+    private Song selectedSong;
+    private long selectedSongId = -1L;
     private boolean busy;
     private boolean downloading;
 
@@ -73,12 +103,16 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         preferences = getSharedPreferences("settings", MODE_PRIVATE);
+        // 先应用主题，保证 Dialog / 下拉层与主界面一致
+        setTheme(Appearance.isDark(this, preferences)
+                ? R.style.AppTheme_Dark : R.style.AppTheme);
         // 激活门禁：未激活先弹激活框，通过后 recreate 走正常初始化
         if (!preferences.getBoolean(PREF_ACTIVATED, false)) {
             showActivationGate();
             return;
         }
         setContentView(R.layout.activity_main);
+        palette = Appearance.palette(this, preferences);
         api = new NeteaseApi(preferences.getString("cookie", ""));
 
         modeSpinner = (Spinner) findViewById(R.id.mode_spinner);
@@ -93,11 +127,37 @@ public class MainActivity extends Activity {
         progressBar = (ProgressBar) findViewById(R.id.progress_bar);
         statusText = (TextView) findViewById(R.id.status_text);
         logText = (TextView) findViewById(R.id.log_text);
+        logScroll = (ScrollView) findViewById(R.id.log_scroll);
+        wallpaperImage = (ImageView) findViewById(R.id.wallpaper_image);
+        wallpaperScrim = findViewById(R.id.wallpaper_scrim);
+        splitContainer = (LinearLayout) findViewById(R.id.split_container);
+        listContainer = (LinearLayout) findViewById(R.id.list_container);
+        panelContainer = (LinearLayout) findViewById(R.id.panel_container);
+        splitHandle = findViewById(R.id.split_handle);
+        previewContainer = (LinearLayout) findViewById(R.id.preview_container);
+        commentContainer = (LinearLayout) findViewById(R.id.comment_container);
+        coverImage = (ImageView) findViewById(R.id.cover_image);
+        panelTitle = (TextView) findViewById(R.id.panel_title);
+        panelArtist = (TextView) findViewById(R.id.panel_artist);
+        panelAlbum = (TextView) findViewById(R.id.panel_album);
+        commentText = (TextView) findViewById(R.id.comment_text);
 
-        songAdapter = new ArrayAdapter<String>(this,
-                android.R.layout.simple_list_item_multiple_choice);
+        songAdapter = new SongAdapter(songList, palette,
+                Appearance.fontScale(preferences));
         songList.setAdapter(songAdapter);
         songList.setChoiceMode(ListView.CHOICE_MODE_MULTIPLE);
+        songList.setOnItemClickListener(new AdapterView.OnItemClickListener() {
+            @Override
+            public void onItemClick(AdapterView<?> parent, View view, int position, long id) {
+                loadPreview(songs.get(position));
+                songAdapter.notifyDataSetChanged();
+            }
+        });
+        setupSplitDrag();
+        applyTheme();
+        applyWallpaper();
+        updateLayout();
+        applyPanelVisibility();
         lyricCheckbox.setChecked(preferences.getBoolean("with_lyric", true));
         lyricCheckbox.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
             @Override
@@ -403,26 +463,15 @@ public class MainActivity extends Activity {
         }
         songs.clear();
         songs.addAll(loaded);
-        songAdapter.clear();
-        for (int i = 0; i < loaded.size(); i++) {
-            Song song = loaded.get(i);
-            StringBuilder display = new StringBuilder(nullToEmpty(song.name));
-            display.append('\n').append(nullToEmpty(song.artists));
-            if (song.album != null && song.album.length() > 0) {
-                display.append(" · ").append(song.album);
-            }
-            if (song.fee != null && song.fee.length() > 0) {
-                display.append(" · ").append(song.fee);
-            }
-            songAdapter.add(display.toString());
-        }
-        songAdapter.notifyDataSetChanged();
+        songAdapter.setSongs(songs);
         for (int i = 0; i < loaded.size(); i++) {
             songList.setItemChecked(i, true);
         }
+        songAdapter.notifyDataSetChanged();
         sourceDirectory = FileRules.sourceDirectory(sourceKind, sourceName);
         statusText.setText("共 " + loaded.size() + " 首，点击歌曲可切换勾选");
         appendLog("已加载 " + loaded.size() + " 首，分类目录: " + sourceDirectory);
+        loadPreview(loaded.get(0));
     }
 
     private void checkAll(boolean checked) {
@@ -556,7 +605,7 @@ public class MainActivity extends Activity {
                 ? "账号登录" : "账号登录（已保存登录状态）";
         String location = hasCustomDownloadLocation() ? "自定义目录" : "默认目录";
         String[] items = {login, "音质：" + quality, "手动填写 Cookie",
-                "下载位置：" + location, "关于", "重置激活"};
+                "下载位置：" + location, "界面设置", "关于", "重置激活"};
         new AlertDialog.Builder(this)
                 .setTitle("设置")
                 .setItems(items, new DialogInterface.OnClickListener() {
@@ -571,12 +620,577 @@ public class MainActivity extends Activity {
                         } else if (which == 3) {
                             showDownloadLocationSettings();
                         } else if (which == 4) {
-                            showAbout();
+                            showInterfaceSettings();
                         } else if (which == 5) {
+                            showAbout();
+                        } else if (which == 6) {
                             resetActivation();
                         }
                     }
                 }).show();
+    }
+
+    // ==================== 外观 / 壁纸 ====================
+    private void applyTheme() {
+        palette = Appearance.palette(this, preferences);
+        float scale = Appearance.fontScale(preferences);
+        findViewById(R.id.content_root).setBackgroundColor(palette.windowBg);
+
+        modeSpinner.setBackgroundColor(palette.panelAlt);
+        styleButton(settingsButton, false);
+        styleButton(actionButton, false);
+        styleButton(downloadButton, true);
+        styleButton(selectAllButton, false);
+        styleButton(selectNoneButton, false);
+
+        keywordInput.setTextColor(palette.text);
+        keywordInput.setHintTextColor(palette.textMuted);
+        keywordInput.setBackgroundTintList(ColorStateList.valueOf(palette.accent));
+
+        lyricCheckbox.setTextColor(palette.text);
+        lyricCheckbox.setButtonTintList(ColorStateList.valueOf(palette.accent));
+        lyricCheckbox.setTextSize(Appearance.sp(14f, scale));
+
+        progressBar.setProgressTintList(ColorStateList.valueOf(palette.accent));
+        progressBar.setProgressBackgroundTintList(ColorStateList.valueOf(palette.panelAlt));
+
+        statusText.setTextColor(palette.text);
+        statusText.setTextSize(Appearance.sp(14f, scale));
+        logText.setTextColor(palette.text);
+        logText.setTextSize(Appearance.sp(12f, scale));
+        logScroll.setBackgroundColor(palette.logBg);
+
+        songList.setBackgroundColor(palette.panelBg);
+        songAdapter.setPalette(palette, scale);
+
+        panelContainer.setBackgroundColor(palette.panelBg);
+        panelTitle.setTextColor(palette.text);
+        panelTitle.setTextSize(Appearance.sp(17f, scale));
+        panelArtist.setTextColor(palette.text);
+        panelArtist.setTextSize(Appearance.sp(14f, scale));
+        panelAlbum.setTextColor(palette.textMuted);
+        panelAlbum.setTextSize(Appearance.sp(12f, scale));
+        TextView commentHeader = (TextView) findViewById(R.id.comment_header);
+        commentHeader.setTextColor(palette.text);
+        commentHeader.setTextSize(Appearance.sp(14f, scale));
+        commentText.setTextColor(palette.text);
+        commentText.setTextSize(Appearance.sp(13f, scale));
+        splitHandle.setBackgroundColor(palette.border);
+        coverImage.setBackgroundColor(palette.panelAlt);
+
+        getWindow().setStatusBarColor(palette.windowBg);
+        getWindow().setNavigationBarColor(palette.windowBg);
+    }
+
+    private void styleButton(Button button, boolean accent) {
+        int background = accent ? palette.accent : palette.panelAlt;
+        int foreground = accent ? Color.WHITE : palette.text;
+        button.setBackgroundTintList(ColorStateList.valueOf(background));
+        button.setTextColor(foreground);
+        button.setTextSize(Appearance.sp(14f, Appearance.fontScale(preferences)));
+    }
+
+    private void applyWallpaper() {
+        String themeKey = palette.dark ? "dark" : "light";
+        String type = preferences.getString("wallpaper_" + themeKey + "_type", "preset");
+        String value = preferences.getString("wallpaper_" + themeKey + "_value",
+                palette.dark ? "preset-charcoal" : "preset-white");
+        Drawable drawable = null;
+        if ("image".equals(type)) {
+            File file = new File(new File(getFilesDir(), "appearance"), value);
+            Bitmap bitmap = CoverLoader.decodeFile(file,
+                    getResources().getDisplayMetrics().widthPixels,
+                    getResources().getDisplayMetrics().heightPixels);
+            if (bitmap != null) {
+                drawable = new BitmapDrawable(getResources(), bitmap);
+            }
+        }
+        if (drawable == null) {
+            String[] colors = Appearance.presetColors(value);
+            drawable = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                    new int[]{Color.parseColor(colors[0]), Color.parseColor(colors[1])});
+        }
+        wallpaperImage.setImageDrawable(drawable);
+        wallpaperScrim.setBackgroundColor(Color.argb(150,
+                Color.red(palette.windowBg), Color.green(palette.windowBg),
+                Color.blue(palette.windowBg)));
+    }
+
+    private void saveWallpaper(String theme, Uri uri) {
+        InputStream input = null;
+        FileOutputStream output = null;
+        try {
+            File folder = new File(getFilesDir(), "appearance");
+            if (!folder.exists() && !folder.mkdirs()) {
+                throw new IOException("无法创建壁纸目录");
+            }
+            File[] old = folder.listFiles();
+            if (old != null) {
+                for (File file : old) {
+                    if (file.getName().startsWith("wall_" + theme + ".")) {
+                        file.delete();
+                    }
+                }
+            }
+            String name = "wall_" + theme + ".img";
+            input = getContentResolver().openInputStream(uri);
+            if (input == null) {
+                throw new IOException("无法读取所选图片");
+            }
+            output = new FileOutputStream(new File(folder, name));
+            byte[] buffer = new byte[8192];
+            int count;
+            while ((count = input.read(buffer)) != -1) {
+                output.write(buffer, 0, count);
+            }
+            preferences.edit()
+                    .putString("wallpaper_" + theme + "_type", "image")
+                    .putString("wallpaper_" + theme + "_value", name)
+                    .apply();
+            applyWallpaper();
+            toast("壁纸已保存");
+        } catch (Exception error) {
+            showError(new IOException("保存壁纸失败：" + error.getMessage()));
+        } finally {
+            try {
+                if (input != null) {
+                    input.close();
+                }
+                if (output != null) {
+                    output.close();
+                }
+            } catch (Exception ignored) {
+            }
+        }
+    }
+
+    private void showInterfaceSettings() {
+        String[] items = {
+                "主题：" + themeLabel(),
+                "强调色：" + Appearance.accentLabel(preferences),
+                "字号：" + fontLabel(),
+                "布局：" + layoutLabel(),
+                "显示模块",
+                "浅色壁纸：" + wallpaperLabel("light"),
+                "深色壁纸：" + wallpaperLabel("dark")
+        };
+        new AlertDialog.Builder(this)
+                .setTitle("界面设置")
+                .setItems(items, new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface dialog, int which) {
+                        if (which == 0) {
+                            showThemeSettings();
+                        } else if (which == 1) {
+                            showAccentSettings();
+                        } else if (which == 2) {
+                            showFontSettings();
+                        } else if (which == 3) {
+                            showLayoutSettings();
+                        } else if (which == 4) {
+                            showModuleSettings();
+                        } else if (which == 5) {
+                            showWallpaperSettings("light");
+                        } else {
+                            showWallpaperSettings("dark");
+                        }
+                    }
+                }).show();
+    }
+
+    private void showThemeSettings() {
+        int selected = 0;
+        String current = preferences.getString(Appearance.KEY_THEME, "system");
+        for (int i = 0; i < Appearance.THEMES.length; i++) {
+            if (Appearance.THEMES[i].equals(current)) {
+                selected = i;
+            }
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("主题")
+                .setSingleChoiceItems(Appearance.THEME_LABELS, selected,
+                        new DialogInterface.OnClickListener() {
+                            @Override
+                            public void onClick(DialogInterface dialog, int which) {
+                                preferences.edit()
+                                        .putString(Appearance.KEY_THEME, Appearance.THEMES[which])
+                                        .apply();
+                                dialog.dismiss();
+                                recreate();
+                            }
+                        })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    private void showAccentSettings() {
+        new AlertDialog.Builder(this)
+                .setTitle("强调色")
+                .setSingleChoiceItems(Appearance.ACCENT_LABELS,
+                        Appearance.accentIndex(preferences),
+                        new DialogInterface.OnClickListener() {
+                            @Override
+                            public void onClick(DialogInterface dialog, int which) {
+                                preferences.edit()
+                                        .putString(Appearance.KEY_ACCENT, Appearance.ACCENTS[which])
+                                        .apply();
+                                dialog.dismiss();
+                                applyTheme();
+                            }
+                        })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    private void showFontSettings() {
+        int selected = 1;
+        String current = preferences.getString(Appearance.KEY_FONT_SCALE, "medium");
+        for (int i = 0; i < Appearance.FONT_SCALES.length; i++) {
+            if (Appearance.FONT_SCALES[i].equals(current)) {
+                selected = i;
+            }
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("字号")
+                .setSingleChoiceItems(Appearance.FONT_LABELS, selected,
+                        new DialogInterface.OnClickListener() {
+                            @Override
+                            public void onClick(DialogInterface dialog, int which) {
+                                preferences.edit()
+                                        .putString(Appearance.KEY_FONT_SCALE,
+                                                Appearance.FONT_SCALES[which]).apply();
+                                dialog.dismiss();
+                                applyTheme();
+                            }
+                        })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    private void showLayoutSettings() {
+        int selected = "stack".equals(preferences.getString(Appearance.KEY_LAYOUT, "side")) ? 1 : 0;
+        new AlertDialog.Builder(this)
+                .setTitle("布局")
+                .setSingleChoiceItems(Appearance.LAYOUT_LABELS, selected,
+                        new DialogInterface.OnClickListener() {
+                            @Override
+                            public void onClick(DialogInterface dialog, int which) {
+                                preferences.edit()
+                                        .putString(Appearance.KEY_LAYOUT, Appearance.LAYOUTS[which])
+                                        .apply();
+                                dialog.dismiss();
+                                updateLayout();
+                                applyPanelVisibility();
+                            }
+                        })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    private void showModuleSettings() {
+        final String[] labels = {"日志", "封面预览", "热门评论"};
+        final String[] keys = {Appearance.KEY_PANEL_LOG,
+                Appearance.KEY_PANEL_PREVIEW, Appearance.KEY_PANEL_COMMENTS};
+        final boolean[] checked = new boolean[keys.length];
+        for (int i = 0; i < keys.length; i++) {
+            checked[i] = preferences.getBoolean(keys[i], true);
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("显示模块")
+                .setMultiChoiceItems(labels, checked,
+                        new DialogInterface.OnMultiChoiceClickListener() {
+                            @Override
+                            public void onClick(DialogInterface dialog, int which, boolean isChecked) {
+                                checked[which] = isChecked;
+                            }
+                        })
+                .setPositiveButton("确定", new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface dialog, int which) {
+                        SharedPreferences.Editor editor = preferences.edit();
+                        for (int i = 0; i < keys.length; i++) {
+                            editor.putBoolean(keys[i], checked[i]);
+                        }
+                        editor.apply();
+                        applyPanelVisibility();
+                        updateLayout();
+                    }
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    private void showWallpaperSettings(final String theme) {
+        String[] items = {"选择本地图片…", "内置预设…", "恢复默认"};
+        new AlertDialog.Builder(this)
+                .setTitle(("light".equals(theme) ? "浅色" : "深色") + "壁纸")
+                .setItems(items, new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface dialog, int which) {
+                        if (which == 0) {
+                            pendingWallpaperTheme = theme;
+                            Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+                            intent.addCategory(Intent.CATEGORY_OPENABLE);
+                            intent.setType("image/*");
+                            try {
+                                startActivityForResult(intent, REQUEST_PICK_WALLPAPER);
+                            } catch (Exception error) {
+                                toast("无法打开图片选择器");
+                            }
+                        } else if (which == 1) {
+                            showPresetSettings(theme);
+                        } else {
+                            preferences.edit()
+                                    .putString("wallpaper_" + theme + "_type", "preset")
+                                    .putString("wallpaper_" + theme + "_value",
+                                            "dark".equals(theme) ? "preset-charcoal" : "preset-white")
+                                    .apply();
+                            applyWallpaper();
+                            toast("已恢复默认壁纸");
+                        }
+                    }
+                }).show();
+    }
+
+    private void showPresetSettings(final String theme) {
+        final List<String[]> presets = new ArrayList<String[]>();
+        List<String> names = new ArrayList<String>();
+        for (String[] preset : Appearance.PRESETS) {
+            if (theme.equals(preset[2])) {
+                presets.add(preset);
+                names.add(preset[1]);
+            }
+        }
+        String current = preferences.getString("wallpaper_" + theme + "_value", "");
+        int selected = 0;
+        for (int i = 0; i < presets.size(); i++) {
+            if (presets.get(i)[0].equals(current)) {
+                selected = i;
+            }
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("内置壁纸")
+                .setSingleChoiceItems(names.toArray(new String[0]), selected,
+                        new DialogInterface.OnClickListener() {
+                            @Override
+                            public void onClick(DialogInterface dialog, int which) {
+                                preferences.edit()
+                                        .putString("wallpaper_" + theme + "_type", "preset")
+                                        .putString("wallpaper_" + theme + "_value",
+                                                presets.get(which)[0])
+                                        .apply();
+                                dialog.dismiss();
+                                applyWallpaper();
+                                toast("壁纸已更新");
+                            }
+                        })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    private String themeLabel() {
+        String current = preferences.getString(Appearance.KEY_THEME, "system");
+        for (int i = 0; i < Appearance.THEMES.length; i++) {
+            if (Appearance.THEMES[i].equals(current)) {
+                return Appearance.THEME_LABELS[i];
+            }
+        }
+        return Appearance.THEME_LABELS[0];
+    }
+
+    private String fontLabel() {
+        String current = preferences.getString(Appearance.KEY_FONT_SCALE, "medium");
+        for (int i = 0; i < Appearance.FONT_SCALES.length; i++) {
+            if (Appearance.FONT_SCALES[i].equals(current)) {
+                return Appearance.FONT_LABELS[i];
+            }
+        }
+        return Appearance.FONT_LABELS[1];
+    }
+
+    private String layoutLabel() {
+        String current = preferences.getString(Appearance.KEY_LAYOUT, "side");
+        for (int i = 0; i < Appearance.LAYOUTS.length; i++) {
+            if (Appearance.LAYOUTS[i].equals(current)) {
+                return Appearance.LAYOUT_LABELS[i];
+            }
+        }
+        return Appearance.LAYOUT_LABELS[0];
+    }
+
+    private String wallpaperLabel(String theme) {
+        String type = preferences.getString("wallpaper_" + theme + "_type", "preset");
+        String value = preferences.getString("wallpaper_" + theme + "_value",
+                "dark".equals(theme) ? "preset-charcoal" : "preset-white");
+        return "image".equals(type) ? "本地图片" : Appearance.presetLabel(value);
+    }
+
+    // ==================== 布局 / 预览 ====================
+    private void updateLayout() {
+        boolean side = !"stack".equals(preferences.getString(Appearance.KEY_LAYOUT, "side"));
+        splitContainer.setOrientation(side
+                ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
+        int panelSize = dp(side ? 300 : 240);
+        LinearLayout.LayoutParams listParams =
+                (LinearLayout.LayoutParams) listContainer.getLayoutParams();
+        LinearLayout.LayoutParams panelParams =
+                (LinearLayout.LayoutParams) panelContainer.getLayoutParams();
+        LinearLayout.LayoutParams handleParams =
+                (LinearLayout.LayoutParams) splitHandle.getLayoutParams();
+        if (side) {
+            listParams.width = 0;
+            listParams.height = LinearLayout.LayoutParams.MATCH_PARENT;
+            listParams.weight = 1;
+            panelParams.width = panelSize;
+            panelParams.height = LinearLayout.LayoutParams.MATCH_PARENT;
+            panelParams.weight = 0;
+            handleParams.width = dp(6);
+            handleParams.height = LinearLayout.LayoutParams.MATCH_PARENT;
+            handleParams.weight = 0;
+            setCoverSize(200);
+        } else {
+            listParams.width = LinearLayout.LayoutParams.MATCH_PARENT;
+            listParams.height = 0;
+            listParams.weight = 1;
+            panelParams.width = LinearLayout.LayoutParams.MATCH_PARENT;
+            panelParams.height = panelSize;
+            panelParams.weight = 0;
+            handleParams.width = LinearLayout.LayoutParams.MATCH_PARENT;
+            handleParams.height = dp(6);
+            handleParams.weight = 0;
+            setCoverSize(110);
+        }
+        listContainer.setLayoutParams(listParams);
+        panelContainer.setLayoutParams(panelParams);
+        splitHandle.setLayoutParams(handleParams);
+        if (selectedSong != null) {
+            loadPreview(selectedSong);
+        }
+    }
+
+    private void setCoverSize(int sizeDp) {
+        LinearLayout.LayoutParams params =
+                (LinearLayout.LayoutParams) coverImage.getLayoutParams();
+        params.width = dp(sizeDp);
+        params.height = dp(sizeDp);
+        coverImage.setLayoutParams(params);
+    }
+
+    private void setupSplitDrag() {
+        splitHandle.setOnTouchListener(new View.OnTouchListener() {
+            private float startPos;
+            private int startSize;
+
+            @Override
+            public boolean onTouch(View view, MotionEvent event) {
+                boolean side = !"stack".equals(
+                        preferences.getString(Appearance.KEY_LAYOUT, "side"));
+                if (event.getAction() == MotionEvent.ACTION_DOWN) {
+                    startPos = side ? event.getRawX() : event.getRawY();
+                    startSize = side ? panelContainer.getWidth()
+                            : panelContainer.getHeight();
+                    return true;
+                }
+                if (event.getAction() == MotionEvent.ACTION_MOVE) {
+                    float delta = (side ? event.getRawX() : event.getRawY()) - startPos;
+                    int newSize = Math.round(startSize - delta);
+                    int min = dp(side ? 180 : 160);
+                    int max = dp(side ? 420 : 360);
+                    if (newSize < min) {
+                        newSize = min;
+                    }
+                    if (newSize > max) {
+                        newSize = max;
+                    }
+                    LinearLayout.LayoutParams params =
+                            (LinearLayout.LayoutParams) panelContainer.getLayoutParams();
+                    if (side) {
+                        params.width = newSize;
+                    } else {
+                        params.height = newSize;
+                    }
+                    panelContainer.setLayoutParams(params);
+                    return true;
+                }
+                return false;
+            }
+        });
+    }
+
+    private void applyPanelVisibility() {
+        boolean preview = preferences.getBoolean(Appearance.KEY_PANEL_PREVIEW, true);
+        boolean comments = preferences.getBoolean(Appearance.KEY_PANEL_COMMENTS, true);
+        boolean logs = preferences.getBoolean(Appearance.KEY_PANEL_LOG, true);
+        previewContainer.setVisibility(preview ? View.VISIBLE : View.GONE);
+        commentContainer.setVisibility(comments ? View.VISIBLE : View.GONE);
+        boolean showPanel = preview || comments;
+        panelContainer.setVisibility(showPanel ? View.VISIBLE : View.GONE);
+        splitHandle.setVisibility(showPanel ? View.VISIBLE : View.GONE);
+        logScroll.setVisibility(logs ? View.VISIBLE : View.GONE);
+    }
+
+    private void loadPreview(final Song song) {
+        if (song == null) {
+            return;
+        }
+        selectedSong = song;
+        selectedSongId = song.id;
+        panelTitle.setText(nullToEmpty(song.name));
+        panelArtist.setText(nullToEmpty(song.artists));
+        panelAlbum.setText(nullToEmpty(song.album));
+        coverImage.setImageDrawable(null);
+        final boolean wantComments = preferences.getBoolean(
+                Appearance.KEY_PANEL_COMMENTS, true);
+        commentText.setText(wantComments ? "加载评论中…" : "");
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                final Bitmap bitmap = CoverLoader.fetch(MainActivity.this, song.coverUrl);
+                final List<JSONObject> comments = wantComments
+                        ? safeComments(song.id) : null;
+                handler.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (selectedSongId != song.id) {
+                            return;
+                        }
+                        if (bitmap != null) {
+                            coverImage.setImageBitmap(bitmap);
+                        }
+                        if (comments != null) {
+                            renderComments(comments);
+                        }
+                    }
+                });
+            }
+        }, "cover-loader").start();
+    }
+
+    private List<JSONObject> safeComments(long songId) {
+        try {
+            return api.getHotComments(songId, 30);
+        } catch (Exception error) {
+            return new ArrayList<JSONObject>();
+        }
+    }
+
+    private void renderComments(List<JSONObject> comments) {
+        if (comments == null || comments.isEmpty()) {
+            commentText.setText("暂无热门评论");
+            return;
+        }
+        StringBuilder text = new StringBuilder();
+        for (JSONObject comment : comments) {
+            text.append(comment.optString("user", "匿名"))
+                    .append(" · ").append(comment.optLong("liked", 0L))
+                    .append(" 赞\n");
+            text.append(comment.optString("content", "")).append("\n\n");
+        }
+        commentText.setText(text.toString());
+    }
+
+    private int dp(int value) {
+        return Math.round(value * getResources().getDisplayMetrics().density);
     }
 
     private void showActivationGate() {
@@ -666,6 +1280,12 @@ public class MainActivity extends Activity {
             statusText.setText("账号登录成功");
             appendLog("账号登录成功，登录状态已自动保存");
             toast("登录状态已保存");
+            return;
+        }
+        if (requestCode == REQUEST_PICK_WALLPAPER) {
+            if (resultCode == RESULT_OK && data != null && data.getData() != null) {
+                saveWallpaper(pendingWallpaperTheme, data.getData());
+            }
             return;
         }
         if (requestCode != REQUEST_DOWNLOAD_TREE || resultCode != RESULT_OK || data == null) {
@@ -818,8 +1438,9 @@ public class MainActivity extends Activity {
     private void showAbout() {
         new AlertDialog.Builder(this)
                 .setTitle("关于")
-                .setMessage("小云下载 Android v1.3.0\n\n"
+                .setMessage("小云下载 Android v2.0.0\n\n"
                         + "支持搜索、单曲、歌手、歌单、榜单和每日推荐。\n"
+                        + "支持深浅主题、壁纸、封面预览、热门评论与界面自定义。\n"
                         + "激活码 / QQ 群：1002946359\n"
                         + "请仅下载您有权保存和使用的音乐。")
                 .setPositiveButton("知道了", null)

@@ -1,4 +1,4 @@
-name: Build Windows EXE (XP + Modern)
+name: Build Windows EXE (64-bit, Win7+)
 
 on:
   push:
@@ -25,33 +25,25 @@ jobs:
       - name: 检出代码
         uses: actions/checkout@v4
 
-      # XP 上能运行的最后一代 Python 3 是 3.4.4，且必须是 32 位
-      - name: 安装 Python 3.4.4（32 位）
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = "Stop"
-          Invoke-WebRequest -Uri "https://www.python.org/ftp/python/3.4.4/python-3.4.4.msi" -OutFile "$env:RUNNER_TEMP\python344.msi" -UseBasicParsing
-          Start-Process msiexec.exe -ArgumentList "/i", "$env:RUNNER_TEMP\python344.msi", "/qn", "ALLUSERS=1", "TARGETDIR=C:\Python34", "/norestart" -Wait
-          if (-not (Test-Path "C:\Python34\python.exe")) { throw "Python 3.4.4 安装失败" }
-          & C:\Python34\python.exe -V
-          if (-not (Test-Path "C:\Python34\Scripts\pip.exe")) {
-            & C:\Python34\python.exe -m ensurepip
-          }
+      # 64 位版本，最低 Windows 7 SP1；Python 3.8.10 是最后支持 Win7 的 64 位 Python
+      - name: 安装 Python 3.8.10（64 位）
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.8.10"
+          architecture: "x64"
 
       - name: 安装依赖
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          Invoke-WebRequest -Uri "https://bootstrap.pypa.io/pip/3.4/get-pip.py" -OutFile "get-pip.py" -UseBasicParsing
-          & C:\Python34\python.exe get-pip.py
-          if ($LASTEXITCODE -ne 0) { throw "get-pip 失败" }
-          & C:\Python34\python.exe -m pip install --no-cache-dir "setuptools==40.8.0" "wheel==0.33.6"
-          if ($LASTEXITCODE -ne 0) { throw "setuptools 安装失败" }
-          & C:\Python34\python.exe -m pip install --no-cache-dir -r requirements.txt
+          python -V
+          python -m pip install --upgrade pip
+          if ($LASTEXITCODE -ne 0) { throw "pip 升级失败" }
+          python -m pip install --no-cache-dir -r requirements.txt
           if ($LASTEXITCODE -ne 0) { throw "requirements 安装失败" }
-          & C:\Python34\python.exe -m pip install --no-cache-dir "altgraph==0.16.1" "pefile==2018.8.8" "pywin32-ctypes==0.1.2" "pyinstaller==3.4"
+          python -m pip install --no-cache-dir "pyinstaller==5.13.2"
           if ($LASTEXITCODE -ne 0) { throw "PyInstaller 安装失败" }
-          & C:\Python34\python.exe -c "import requests, Crypto.Cipher.AES, PyInstaller; print(requests.__version__, Crypto.__version__, PyInstaller.__version__)"
+          python -c "import requests, Crypto.Cipher.AES, PIL, PyInstaller; print(requests.__version__, Crypto.__version__, PIL.__version__, PyInstaller.__version__)"
 
       - name: 下载最新 HTTPS 根证书
         shell: pwsh
@@ -59,7 +51,7 @@ jobs:
           $ErrorActionPreference = "Stop"
           Invoke-WebRequest -Uri "https://curl.se/ca/cacert.pem" -OutFile "cacert.pem" -UseBasicParsing
 
-      - name: PyInstaller 打包
+      - name: PyInstaller 打包（命令行版）
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
@@ -69,21 +61,16 @@ jobs:
             "--add-data", "cacert.pem;.",
             "netease_downloader.py"
           )
-          # XP 上没有 msvcr100.dll，必须随 exe 一起打包
-          if (Test-Path "C:\Python34\msvcr100.dll") {
-            $pyiArgs = @("--add-binary", "C:\Python34\msvcr100.dll;.") + $pyiArgs
-          }
-          & C:\Python34\python.exe -m PyInstaller @pyiArgs
+          python -m PyInstaller @pyiArgs
           if ($LASTEXITCODE -ne 0) { throw "PyInstaller 打包失败" }
           if (-not (Test-Path ".\dist\netease_downloader.exe")) { throw "未生成 exe" }
-          Select-String -Path .\build\netease_downloader\*.toc -Pattern "msvcr100" -SimpleMatch
 
       - name: PyInstaller 打包 GUI（窗口版）
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          # 注意：PyInstaller 3.4 / Python 3.4 写 spec 时用系统默认编码，无法处理中文 --name。
-          # 因此先用 ASCII 名打包，再重命名为「小云下载.exe」（图标与文件版本信息不受影响）。
+          # PyInstaller 写 spec 时用系统默认编码，无法处理中文 --name。
+          # 因此先用 ASCII 名打包，再重命名为「小云下载.exe」。
           $pyiArgs = @(
             "--onefile", "--windowed", "--clean", "--noconfirm",
             "--name", "netease_gui",
@@ -91,12 +78,10 @@ jobs:
             "--version-file", "assets/version_info.txt",
             "--add-data", "assets/app.ico;.",
             "--add-data", "cacert.pem;.",
+            "--hidden-import", "PIL._tkinter_finder",
             "netease_gui.py"
           )
-          if (Test-Path "C:\Python34\msvcr100.dll") {
-            $pyiArgs = @("--add-binary", "C:\Python34\msvcr100.dll;.") + $pyiArgs
-          }
-          & C:\Python34\python.exe -m PyInstaller @pyiArgs
+          python -m PyInstaller @pyiArgs
           if ($LASTEXITCODE -ne 0) { throw "GUI 打包失败" }
           if (-not (Test-Path ".\dist\netease_gui.exe")) { throw "未生成 GUI exe" }
           Rename-Item -Path ".\dist\netease_gui.exe" -NewName "小云下载.exe" -Force
@@ -125,9 +110,9 @@ jobs:
         run: |
           $ErrorActionPreference = "Stop"
           Get-Item .\dist\netease_downloader.exe, ".\dist\小云下载.exe" | Select-Object Name, Length
-          # GitHub Releases 的资产名不支持中文，故 XP 单文件也打成 ASCII 名的 zip，
-          # zip 内的 exe 仍为「小云下载.exe」，解压后桌面显示中文名。
-          Compress-Archive -Path ".\dist\小云下载.exe" -DestinationPath ".\dist\xiaoyun-download-xp.zip" -Force
+          # GitHub Releases 的资产名不支持中文，故单文件也打成 ASCII 名的 zip，
+          # zip 内的 exe 仍为「小云下载.exe」，解压后显示中文名。
+          Compress-Archive -Path ".\dist\小云下载.exe" -DestinationPath ".\dist\xiaoyun-download-win64.zip" -Force
           & .\dist\netease_downloader.exe --version
           if ($LASTEXITCODE -ne 0) { throw "exe 启动失败" }
 
@@ -143,7 +128,7 @@ jobs:
             Write-Host "GUI 启动正常：$gui"
           }
 
-      - name: Python 3.4 兼容性自测（ID3 / 加密）
+      - name: Python 3.8 自测（ID3 / 加密 / 图片）
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
@@ -156,17 +141,21 @@ jobs:
           size = ((data[6] & 0x7F) << 21) | ((data[7] & 0x7F) << 14) | ((data[8] & 0x7F) << 7) | (data[9] & 0x7F)
           print("ID3 OK tag=%d file=%d rsa=%d" % (size, len(data), len(n._rsa_encrypt("abc"))))
 
-          # GUI 依赖：tkinter 与 GUI 模块本身（不启动 mainloop）
+          # GUI 依赖：tkinter、Pillow、外观 / 壁纸 / 封面模块
           import tkinter
+          from PIL import Image
+          import appearance, wallpaper, cover
           import netease_gui
           import windows_login
           assert hasattr(netease_gui, "App")
           assert windows_login.has_music_u("MUSIC_U=test")
+          assert wallpaper._gradient(("#000000", "#FFFFFF"), 16, 8).size == (16, 8)
+          assert cover.placeholder(appearance.palette("dark", "red"), 32).size == (32, 32)
           print("GUI import OK:", netease_gui.APP_TITLE)
           '@ | Set-Content -Encoding UTF8 selftest.py
-          & C:\Python34\python.exe selftest.py
-          if ($LASTEXITCODE -ne 0) { throw "Python 3.4 自测失败" }
-          & C:\Python34\python.exe -m unittest test_windows_login.py
+          python selftest.py
+          if ($LASTEXITCODE -ne 0) { throw "Python 3.8 自测失败" }
+          python -m unittest test_windows_login.py
           if ($LASTEXITCODE -ne 0) { throw "Windows 登录协议测试失败" }
 
       - name: 联网实测（搜索 + 下载）
@@ -186,7 +175,7 @@ jobs:
       - name: 上传 EXE
         uses: actions/upload-artifact@v4
         with:
-          name: netease_downloader-win-xp
+          name: netease-downloader-win64
           path: |
             dist/netease_downloader.exe
             dist/小云下载.exe
@@ -205,35 +194,29 @@ jobs:
         if: startsWith(github.ref, 'refs/heads/main')
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v4.1.0
-          name: 小云下载 v4.1.0（XP 兼容 + Win10/11 自动登录）
+          tag_name: v5.0.0
+          name: 小云下载 v5.0.0（64 位 · Win7 SP1+）
           body: |
-            ## Win10/11 现代版（支持账号登录）
+            ## v5.0.0 更新
 
-            下载 `xiaoyun-download-win10-11.zip` 并完整解压，保持 `NetEaseLogin.exe` 与 `小云下载.exe` 在同一目录，然后运行 `小云下载.exe`：
+            - **64 位版本**，最低 Windows 7 SP1；不再支持 Windows XP / 32 位系统
+            - 支持三档主题：跟随系统 / 浅色 / 深色
+            - 支持深浅各一套壁纸：内置纯色/渐变，或选择本地图片
+            - 界面自定义：强调色、字号、模块显示/隐藏、左右分栏或上下排列
+            - 选中歌曲即可预览封面，并查看网易云热门评论
+            - 保留搜索 / 单曲 / 歌手热门 / 歌单 / 官方榜单 / 每日推荐
 
-            - 设置 → **账号登录**：在应用内网易云官方页面登录，自动提取并保存 Cookie
-            - 设置 → **手动填写 Cookie**：保留手动登录方式
-            - 使用 Microsoft Edge WebView2 Runtime；若系统未安装，按提示安装后重试
-            - 搜索 / 单曲 / 歌手热门 / 歌单 / 官方榜单 / 每日推荐
-            - 自动写入标题 / 歌手 / 专辑 / 封面，支持歌词和来源分类目录
+            ## 下载哪个
 
-            ## Windows XP 兼容版
-
-            下载 `xiaoyun-download-xp.zip`，解压后得到 `小云下载.exe`，双击即可，无需命令行：
-
-            - **32 位单文件 exe**，Windows XP SP3 / Win7 / Win8 / Win10 / Win11 通用
-            - 保留手动填写 Cookie，不包含现代版登录助手
-            - 歌词下载由界面勾选框控制，配置跟随 exe，U 盘便携
-
-            `netease_downloader.exe` 为原命令行版本。
+            - `xiaoyun-download-win10-11.zip`：完整版，含 WebView2 登录助手，可应用内登录
+            - `xiaoyun-download-win64.zip`：单文件版，解压即用，手动填写 Cookie
+            - `netease_downloader.exe`：命令行版
 
             首次启动需输入激活码，激活码可加入 QQ 群 1002946359 获取。
-
             若杀毒软件误报，添加信任即可（PyInstaller 打包程序的常见误报）。
           files: |
             dist/xiaoyun-download-win10-11.zip
-            dist/xiaoyun-download-xp.zip
+            dist/xiaoyun-download-win64.zip
             dist/netease_downloader.exe
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

@@ -28,7 +28,7 @@ import traceback
 import requests
 from Crypto.Cipher import AES
 
-APP_VERSION = "4.1.0"
+APP_VERSION = "5.0.0"
 
 
 # ==================== Windows 控制台（XP 兼容） ====================
@@ -352,11 +352,13 @@ def search_songs(keyword, limit=15):
     out = []
     for s in songs:
         fee = s.get("fee", 0)
+        album = s.get("album") or s.get("al") or {}
         out.append({
             "id": s["id"],
             "name": s.get("name", ""),
             "artists": join_artists(s),
-            "album": (s.get("album") or s.get("al") or {}).get("name", ""),
+            "album": album.get("name", ""),
+            "cover": album.get("picUrl", ""),
             "fee": {0: "免费", 1: "VIP", 4: "付费", 8: "免费"}.get(fee, str(fee)),
         })
     return out
@@ -370,12 +372,17 @@ def search_artists(keyword, limit=5):
 
 def get_artist_hot_songs(artist_id):
     songs = weapi_post("/artist/top/song", {"id": artist_id}).get("songs") or []
-    return [{
-        "id": s["id"],
-        "name": s.get("name", ""),
-        "artists": join_artists(s),
-        "album": (s.get("al") or {}).get("name", ""),
-    } for s in songs]
+    out = []
+    for s in songs:
+        album = s.get("al") or {}
+        out.append({
+            "id": s["id"],
+            "name": s.get("name", ""),
+            "artists": join_artists(s),
+            "album": album.get("name", ""),
+            "cover": album.get("picUrl", ""),
+        })
+    return out
 
 
 def get_playlist_detail(playlist_id):
@@ -395,12 +402,17 @@ def get_toplist():
 def get_daily_recommend_songs():
     data = weapi_post("/v1/discovery/recommend/songs", {}).get("data") or {}
     songs = data.get("dailySongs") or []
-    return [{
-        "id": s["id"],
-        "name": s.get("name", ""),
-        "artists": join_artists(s),
-        "album": (s.get("al") or {}).get("name", ""),
-    } for s in songs]
+    out = []
+    for s in songs:
+        album = s.get("al") or {}
+        out.append({
+            "id": s["id"],
+            "name": s.get("name", ""),
+            "artists": join_artists(s),
+            "album": album.get("name", ""),
+            "cover": album.get("picUrl", ""),
+        })
+    return out
 
 
 def get_login_status():
@@ -409,6 +421,32 @@ def get_login_status():
         return profile or None
     except Exception:
         return None
+
+
+def get_hot_comments(song_id, limit=30):
+    """读取歌曲热门评论（只读、免登录）。失败返回空列表。"""
+    path = "/v1/resource/comments/R_SO_4_%s" % song_id
+    data = {
+        "rid": song_id,
+        "limit": limit,
+        "offset": 0,
+        "total": "true",
+        "csrf_token": "",
+    }
+    try:
+        payload = weapi_post(path, data)
+    except Exception:
+        return []
+    items = payload.get("hotComments") or payload.get("comments") or []
+    out = []
+    for c in items:
+        user = c.get("user") or {}
+        out.append({
+            "user": user.get("nickname", ""),
+            "content": c.get("content", ""),
+            "liked": c.get("likedCount", 0),
+        })
+    return out
 
 
 # ==================== 歌词 ====================
@@ -706,7 +744,7 @@ def interactive_menu():
 
     print()
     print("=" * 50)
-    print("        网易云音乐下载器 v%s" % APP_VERSION)
+    print("        小云下载（命令行版）v%s" % APP_VERSION)
     print("=" * 50)
 
     if cfg.get("cookie"):
@@ -846,7 +884,7 @@ def interactive_menu():
 def build_parser():
     p = argparse.ArgumentParser(
         prog="netease_downloader",
-        description="网易云音乐下载器 v%s（Windows XP 兼容）" % APP_VERSION,
+        description="小云下载（命令行版）v%s（Windows 7+ 64 位）" % APP_VERSION,
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog="""示例:
   netease_downloader.exe 259138              # 下载单曲

@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 浅色调色板 -->
+    <color name="light_window_bg">#F4F5F7</color>
+    <color name="light_panel_bg">#FFFFFF</color>
+    <color name="light_panel_alt">#EEF0F3</color>
+    <color name="light_log_bg">#FAFAFB</color>
+    <color name="light_text">#1F2328</color>
+    <color name="light_text_muted">#6B7280</color>
+    <color name="light_border">#D8DCE2</color>
+
+    <!-- 深色调色板 -->
+    <color name="dark_window_bg">#16181C</color>
+    <color name="dark_panel_bg">#1F2228</color>
+    <color name="dark_panel_alt">#262A31</color>
+    <color name="dark_log_bg">#1B1E23</color>
+    <color name="dark_text">#E6E8EB</color>
+    <color name="dark_text_muted">#9AA1AB</color>
+    <color name="dark_border">#343A43</color>
+
+    <!-- 强调色 -->
+    <color name="accent_red">#C20C0C</color>
+    <color name="accent_red_dark">#8F0808</color>
+    <color name="accent_blue">#1E6FD9</color>
+    <color name="accent_green">#1F9D55</color>
+    <color name="accent_purple">#7B4BC4</color>
+    <color name="accent_orange">#E07B12</color>
+
+    <color name="white">#FFFFFF</color>
+</resources>

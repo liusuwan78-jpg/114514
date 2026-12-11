@@ -164,6 +164,33 @@ public class NeteaseApi {
         }
     }
 
+    public List<JSONObject> getHotComments(long songId, int limit) throws Exception {
+        JSONObject response = post("/v1/resource/comments/R_SO_4_" + songId,
+                json("rid", songId, "limit", limit, "offset", 0,
+                        "total", "true", "csrf_token", ""));
+        JSONArray hot = response.optJSONArray("hotComments");
+        if (hot == null) {
+            hot = response.optJSONArray("comments");
+        }
+        List<JSONObject> output = new ArrayList<JSONObject>();
+        if (hot == null) {
+            return output;
+        }
+        for (int i = 0; i < hot.length(); i++) {
+            JSONObject comment = hot.optJSONObject(i);
+            if (comment == null) {
+                continue;
+            }
+            JSONObject item = new JSONObject();
+            JSONObject user = comment.optJSONObject("user");
+            item.put("user", user == null ? "" : user.optString("nickname", ""));
+            item.put("content", comment.optString("content", ""));
+            item.put("liked", comment.optLong("likedCount", 0L));
+            output.add(item);
+        }
+        return output;
+    }
+
     public static String extractId(String text) {
         String value = text.trim();
         boolean digits = value.length() > 0;

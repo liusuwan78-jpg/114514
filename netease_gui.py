@@ -3,10 +3,11 @@
 """
 小云下载 - 图形界面版（tkinter）
 
-- 单页窗口：搜索框 + 歌曲勾选列表 + 下载按钮 + 进度条 + 日志
-- 32 位 exe，Windows XP SP3 / Win7 / Win8 / Win10 / Win11 通用（Python 3.4 自带 tkinter）
-- 歌词用界面勾选框控制，状态记忆，不弹窗打扰
-- 下载文件按来源分文件夹：音乐/搜索-xxx、音乐/歌单-xxx、音乐/榜单-xxx ...
+- 顶部搜索栏 + 歌曲勾选列表 + 侧边封面/评论面板 + 日志
+- 支持三档主题（跟随系统 / 浅色 / 深色）、强调色、字号
+- 深浅主题各一套壁纸（内置纯色/渐变或本地图片）
+- 选中歌曲预览封面，并读取网易云热门评论
+- 64 位 exe，Windows 7 SP1 及以上
 - 复用 netease_downloader 的全部下载 / ID3 / 歌词逻辑
 """
 
@@ -28,6 +29,9 @@ from tkinter import filedialog, messagebox, simpledialog, ttk
 
 import netease_downloader as nd
 import windows_login
+import appearance as ap
+import wallpaper
+import cover
 
 APP_NAME = "小云下载"
 APP_TITLE = APP_NAME  # 窗口标题不显示版本号
@@ -61,10 +65,16 @@ class App(tk.Tk):
         tk.Tk.__init__(self)
         self.title(APP_TITLE)
         self._set_window_icon()
-        self.geometry("860x600")
-        self.minsize(720, 480)
+        self.geometry("1000x700")
+        self.minsize(840, 580)
 
         self.cfg = nd.load_config()
+        self.appearance = ap.load_appearance(self.cfg)
+        self.theme = ap.resolve_theme(self.appearance)
+        self.theme_mgr = ap.ThemeManager(self)
+        self.theme_mgr.apply(self.theme, self.appearance["accent"],
+                             self.appearance["font_scale"])
+
         # 激活门禁：未激活先弹激活框，不通过不进入主界面
         self.activated_ok = bool(self.cfg.get("activated"))
         if not self.activated_ok:
@@ -74,6 +84,7 @@ class App(tk.Tk):
                 self.destroy()
                 return
             self.deiconify()
+
         self.output_dir = self.cfg.get("output_dir") or os.path.join(
             nd.app_dir(), "音乐")
         self.quality = tk.StringVar(value=self.cfg.get("level") or "exhigh")
@@ -90,12 +101,28 @@ class App(tk.Tk):
         self.login_running = False
         self.worker = None
 
+        self._bg_photo = None
+        self._cover_photo = None
+        self._cover_seq = 0
+        self._selected_id = None
+        self._resize_job = None
+        self._wall_vars = {
+            "light": tk.StringVar(),
+            "dark": tk.StringVar(),
+        }
+
         self._build_menu()
         self._build_body()
+        self._update_wall_labels()
+        self._apply_visibility()
+        self._show_placeholder()
 
         sys.stdout = _QueueWriter(self.q)
         sys.stderr = _QueueWriter(self.q)
+        self.after(120, self._update_background)
         self.after(100, self._poll)
+        self.bind("<Configure>", self._on_configure)
+        self.bind("<FocusIn>", self._on_focus)
         self.protocol("WM_DELETE_WINDOW", self._on_close)
 
     # ==================== 激活 ====================
@@ -113,27 +140,30 @@ class App(tk.Tk):
 
     def _require_activation(self):
         """模态激活框：返回 True 表示激活成功，False 表示用户取消。"""
+        pal = self.theme_mgr.pal
         dlg = tk.Toplevel(self)
         dlg.title("激活 - " + APP_NAME)
-        dlg.geometry("380x210")
+        dlg.geometry("400x220")
         dlg.resizable(False, False)
+        dlg.configure(background=pal["panel_bg"])
         dlg.transient(self)
         dlg.grab_set()
         try:
             dlg.update_idletasks()
-            x = self.winfo_rootx() + (self.winfo_width() - 380) // 2
-            y = self.winfo_rooty() + (self.winfo_height() - 210) // 2
+            x = self.winfo_rootx() + (self.winfo_width() - 400) // 2
+            y = self.winfo_rooty() + (self.winfo_height() - 220) // 2
             dlg.geometry("+%d+%d" % (max(x, 0), max(y, 0)))
         except Exception:
             pass
 
-        tk.Label(dlg, text="请输入激活码以使用 " + APP_NAME,
-                 font=("微软雅黑", 11)).pack(pady=(18, 6))
-        entry = ttk.Entry(dlg, font=("微软雅黑", 13), justify="center")
-        entry.pack(padx=28, fill=tk.X)
+        ttk.Label(dlg, text="请输入激活码以使用 " + APP_NAME,
+                  style="SideTitle.TLabel").pack(pady=(20, 8))
+        entry = ttk.Entry(dlg, font=ap.font(self.appearance["font_scale"], "title"),
+                          justify="center")
+        entry.pack(padx=32, fill=tk.X)
         entry.focus_set()
-        tk.Label(dlg, text="激活码可加入 QQ 群 %s 获取" % QQ_GROUP,
-                 fg="#666666").pack(pady=(8, 0))
+        ttk.Label(dlg, text="激活码可加入 QQ 群 %s 获取" % QQ_GROUP,
+                  style="PanelMuted.TLabel").pack(pady=(10, 0))
         result = [False]
 
         def on_ok():
@@ -157,12 +187,12 @@ class App(tk.Tk):
         def on_cancel():
             dlg.destroy()
 
-        btns = ttk.Frame(dlg)
-        btns.pack(pady=12)
-        ttk.Button(btns, text="确定", width=10, command=on_ok).pack(
-            side=tk.LEFT, padx=6)
-        ttk.Button(btns, text="取消", width=10, command=on_cancel).pack(
-            side=tk.LEFT, padx=6)
+        btns = ttk.Frame(dlg, style="Panel.TFrame")
+        btns.pack(pady=14)
+        ttk.Button(btns, text="确定", width=10, style="Accent.TButton",
+                   command=on_ok).pack(side=tk.LEFT, padx=6)
+        ttk.Button(btns, text="取消", width=10,
+                   command=on_cancel).pack(side=tk.LEFT, padx=6)
         entry.bind("<Return>", lambda e: on_ok())
         entry.bind("<Escape>", lambda e: on_cancel())
         dlg.protocol("WM_DELETE_WINDOW", on_cancel)
@@ -174,13 +204,15 @@ class App(tk.Tk):
                 "重置激活",
                 "确定要清除激活状态吗？\n下次启动需要重新输入激活码。",
                 parent=self):
-            self.cfg["activated"] = False
-            nd.save_config(self.cfg)
+            cfg = nd.load_config()
+            cfg["activated"] = False
+            nd.save_config(cfg)
+            self.cfg = cfg
             messagebox.showinfo("已重置",
                                 "激活状态已清除，下次启动需重新激活。",
                                 parent=self)
 
-    # ==================== 界面 ====================
+    # ==================== 菜单 ====================
     def _build_menu(self):
         bar = tk.Menu(self)
 
@@ -194,6 +226,15 @@ class App(tk.Tk):
         bar.add_cascade(label="功能", menu=m_func)
 
         m_set = tk.Menu(bar, tearoff=0)
+        m_set.add_command(label="界面设置...", command=self._open_interface_settings)
+        self._theme_var = tk.StringVar(value=self.appearance["theme"])
+        m_theme = tk.Menu(m_set, tearoff=0)
+        for value in ("system", "light", "dark"):
+            m_theme.add_radiobutton(label=ap.THEME_LABELS[value], value=value,
+                                    variable=self._theme_var,
+                                    command=self._on_theme_menu)
+        m_set.add_cascade(label="主题", menu=m_theme)
+        m_set.add_separator()
         m_set.add_command(label="下载目录...", command=self.set_output_dir)
         m_set.add_command(
             label="账号登录（自动获取 Cookie）...", command=self.login_account,
@@ -215,23 +256,54 @@ class App(tk.Tk):
 
         self.config(menu=bar)
 
+    # ==================== 界面 ====================
     def _build_body(self):
-        top = ttk.Frame(self, padding=6)
-        top.pack(fill=tk.X)
-        ttk.Label(top, text="关键词:").pack(side=tk.LEFT)
+        # 背景画布：承载壁纸，内容控件以面板形式叠在上面
+        self.bg_canvas = tk.Canvas(self, highlightthickness=0, bd=0)
+        self.bg_canvas.place(x=0, y=0, relwidth=1, relheight=1)
+        self.theme_mgr.register(self.bg_canvas, "window_bg", "text")
+
+        header = ttk.Frame(self, style="Panel.TFrame", padding=8)
+        header.pack(fill=tk.X, padx=14, pady=(12, 6))
+        ttk.Label(header, text="关键词:", style="Panel.TLabel").pack(side=tk.LEFT)
         self.kw_var = tk.StringVar()
-        self.kw_entry = ttk.Entry(top, textvariable=self.kw_var)
+        self.kw_entry = ttk.Entry(header, textvariable=self.kw_var)
         self.kw_entry.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=6)
         self.kw_entry.bind("<Return>", lambda e: self.do_search())
-        self.search_btn = ttk.Button(top, text="搜索", command=self.do_search)
+        self.search_btn = ttk.Button(header, text="搜索", style="Accent.TButton",
+                                     command=self.do_search)
         self.search_btn.pack(side=tk.LEFT)
-        ttk.Button(top, text="打开下载目录",
+        ttk.Button(header, text="打开下载目录",
                    command=self.open_output_dir).pack(side=tk.LEFT, padx=(6, 0))
 
-        mid = ttk.Frame(self, padding=(6, 0))
-        mid.pack(fill=tk.BOTH, expand=True)
+        self.split = ttk.PanedWindow(self, orient=tk.HORIZONTAL)
+        self.split.pack(fill=tk.BOTH, expand=True, padx=14, pady=(0, 8))
+
+        self.left_pane = ttk.Frame(self.split, style="Panel.TFrame", padding=8)
+        self.right_pane = ttk.Frame(self.split, style="Panel.TFrame", padding=10)
+        self.split.add(self.left_pane, weight=1)
+        self.split.add(self.right_pane, weight=0)
+
+        self._build_left(self.left_pane)
+        self._build_side_panel(self.right_pane)
+        self._apply_split_options()
+
+    def _build_left(self, parent):
+        tools = ttk.Frame(parent, style="Panel.TFrame")
+        tools.pack(fill=tk.X, pady=(0, 6))
+        ttk.Button(tools, text="全选",
+                   command=lambda: self.check_all(True)).pack(side=tk.LEFT)
+        ttk.Button(tools, text="全不选",
+                   command=lambda: self.check_all(False)).pack(side=tk.LEFT, padx=4)
+        self.lyric_chk = ttk.Checkbutton(
+            tools, text="同时下载歌词(.lrc)", variable=self.with_lyric,
+            style="Panel.TCheckbutton", command=self.save_settings)
+        self.lyric_chk.pack(side=tk.RIGHT)
+
+        tree_row = ttk.Frame(parent, style="Panel.TFrame")
+        tree_row.pack(side=tk.TOP, fill=tk.BOTH, expand=True)
         columns = ("sel", "name", "artists", "album", "fee")
-        self.tree = ttk.Treeview(mid, columns=columns, show="headings",
+        self.tree = ttk.Treeview(tree_row, columns=columns, show="headings",
                                  selectmode="browse")
         for col, text, width, anchor in (
                 ("sel", "下载", 46, tk.CENTER),
@@ -240,38 +312,372 @@ class App(tk.Tk):
                 ("album", "专辑", 190, tk.W),
                 ("fee", "类型", 60, tk.CENTER)):
             self.tree.heading(col, text=text)
-            self.tree.column(col, width=width, anchor=anchor, stretch=(col != "sel"))
-        sb = ttk.Scrollbar(mid, orient=tk.VERTICAL, command=self.tree.yview)
-        self.tree.configure(yscrollcommand=sb.set)
+            self.tree.column(col, width=width, anchor=anchor,
+                             stretch=(col != "sel"))
+        tree_scroll = ttk.Scrollbar(tree_row, orient=tk.VERTICAL,
+                                    command=self.tree.yview)
+        self.tree.configure(yscrollcommand=tree_scroll.set)
         self.tree.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
-        sb.pack(side=tk.LEFT, fill=tk.Y)
+        tree_scroll.pack(side=tk.LEFT, fill=tk.Y)
         self.tree.bind("<Button-1>", self._on_tree_click)
+        self.tree.bind("<<TreeviewSelect>>", self._on_tree_select)
 
-        tools = ttk.Frame(self, padding=6)
-        tools.pack(fill=tk.X)
-        ttk.Button(tools, text="全选", command=lambda: self.check_all(True)).pack(side=tk.LEFT)
-        ttk.Button(tools, text="全不选", command=lambda: self.check_all(False)).pack(side=tk.LEFT, padx=4)
-        self.lyric_chk = ttk.Checkbutton(
-            tools, text="同时下载歌词(.lrc)", variable=self.with_lyric,
-            command=self.save_settings)
-        self.lyric_chk.pack(side=tk.RIGHT)
-
-        bottom = ttk.Frame(self, padding=(6, 0, 6, 6))
-        bottom.pack(fill=tk.X)
-        self.dl_btn = ttk.Button(bottom, text="开始下载", command=self.start_download)
+        bottom = ttk.Frame(parent, style="Panel.TFrame")
+        bottom.pack(side=tk.TOP, fill=tk.X, pady=(6, 4))
+        self.dl_btn = ttk.Button(bottom, text="开始下载", style="Accent.TButton",
+                                 command=self.start_download)
         self.dl_btn.pack(side=tk.LEFT)
         self.progress = ttk.Progressbar(bottom, mode="determinate", maximum=100)
         self.progress.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=8)
         self.status_var = tk.StringVar(value="就绪。输入关键词搜索，或用“功能”菜单。")
-        ttk.Label(bottom, textvariable=self.status_var).pack(side=tk.LEFT)
+        ttk.Label(bottom, textvariable=self.status_var,
+                  style="Panel.TLabel").pack(side=tk.LEFT)
 
-        logf = ttk.LabelFrame(self, text="日志", padding=4)
-        logf.pack(fill=tk.BOTH, padx=6, pady=(0, 6))
-        self.log_text = tk.Text(logf, height=7, state=tk.DISABLED, wrap=tk.NONE)
-        lsb = ttk.Scrollbar(logf, orient=tk.VERTICAL, command=self.log_text.yview)
-        self.log_text.configure(yscrollcommand=lsb.set)
+        self.log_holder = ttk.Frame(parent, style="Panel.TFrame")
+        self.log_holder.pack(side=tk.TOP, fill=tk.X)
+        ttk.Label(self.log_holder, text="日志",
+                  style="Panel.TLabel").pack(anchor="w")
+        log_row = ttk.Frame(self.log_holder, style="Panel.TFrame")
+        log_row.pack(fill=tk.X)
+        self.log_text = tk.Text(log_row, height=6, state=tk.DISABLED,
+                                wrap=tk.NONE, relief=tk.FLAT, bd=0)
+        log_scroll = ttk.Scrollbar(log_row, orient=tk.VERTICAL,
+                                   command=self.log_text.yview)
+        self.log_text.configure(yscrollcommand=log_scroll.set)
         self.log_text.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
-        lsb.pack(side=tk.LEFT, fill=tk.Y)
+        log_scroll.pack(side=tk.LEFT, fill=tk.Y)
+        self.theme_mgr.register(
+            self.log_text, "log_bg", "text",
+            {"font": lambda pal, scale: ap.font(scale, "small")})
+
+    def _build_side_panel(self, parent):
+        self.preview_box = ttk.Frame(parent, style="Panel.TFrame")
+        self.preview_box.pack(fill=tk.X)
+
+        self.cover_label = tk.Label(self.preview_box, bd=0,
+                                    highlightthickness=0)
+        self.cover_label.pack(pady=(2, 8))
+        self.theme_mgr.register(self.cover_label, "panel_bg", "text")
+
+        self.song_title = ttk.Label(self.preview_box, text="未选择歌曲",
+                                    style="SideTitle.TLabel", wraplength=270,
+                                    justify=tk.LEFT)
+        self.song_title.pack(anchor="w", fill=tk.X)
+        self.song_artist = ttk.Label(self.preview_box, text="",
+                                     style="Panel.TLabel", wraplength=270,
+                                     justify=tk.LEFT)
+        self.song_artist.pack(anchor="w", fill=tk.X, pady=(2, 0))
+        self.song_album = ttk.Label(self.preview_box, text="",
+                                    style="SideMuted.TLabel", wraplength=270,
+                                    justify=tk.LEFT)
+        self.song_album.pack(anchor="w", fill=tk.X, pady=(2, 6))
+
+        self.comment_box = ttk.Frame(parent, style="Panel.TFrame")
+        self.comment_box.pack(fill=tk.BOTH, expand=True)
+        ttk.Label(self.comment_box, text="热门评论",
+                  style="Panel.TLabel").pack(anchor="w", pady=(4, 2))
+        comment_row = ttk.Frame(self.comment_box, style="Panel.TFrame")
+        comment_row.pack(fill=tk.BOTH, expand=True)
+        self.comment_text = tk.Text(comment_row, height=8, wrap=tk.WORD,
+                                    state=tk.DISABLED, relief=tk.FLAT, bd=0)
+        comment_scroll = ttk.Scrollbar(comment_row, orient=tk.VERTICAL,
+                                       command=self.comment_text.yview)
+        self.comment_text.configure(yscrollcommand=comment_scroll.set)
+        self.comment_text.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        comment_scroll.pack(side=tk.LEFT, fill=tk.Y)
+        self.theme_mgr.register(
+            self.comment_text, "panel_bg", "text",
+            {"font": lambda pal, scale: ap.font(scale, "small")})
+
+    # ==================== 主题 / 壁纸 ====================
+    def _on_theme_menu(self):
+        self.appearance["theme"] = self._theme_var.get()
+        self._save_appearance()
+        self.apply_theme()
+
+    def apply_theme(self):
+        self.theme = ap.resolve_theme(self.appearance)
+        self.theme_mgr.apply(self.theme, self.appearance["accent"],
+                             self.appearance["font_scale"])
+        try:
+            self._theme_var.set(self.appearance["theme"])
+        except Exception:
+            pass
+        self._update_background()
+        if self._selected_id is not None:
+            self._on_tree_select()
+        else:
+            self._show_placeholder()
+        self._update_wall_labels()
+
+    def _on_focus(self, event=None):
+        if event is not None and event.widget is not self:
+            return
+        if self.appearance.get("theme") != "system":
+            return
+        if ap.resolve_theme(self.appearance) != self.theme:
+            self.apply_theme()
+
+    def _on_configure(self, event=None):
+        if event is not None and event.widget is not self:
+            return
+        if self._resize_job:
+            try:
+                self.after_cancel(self._resize_job)
+            except Exception:
+                pass
+        self._resize_job = self.after(160, self._update_background)
+
+    def _update_background(self):
+        self._resize_job = None
+        if not self.winfo_exists():
+            return
+        width = self.winfo_width()
+        height = self.winfo_height()
+        if width < 120 or height < 120:
+            return
+        try:
+            photo = wallpaper.build_background(
+                self.theme, self.appearance, width, height, self.theme_mgr.pal)
+        except Exception:
+            photo = None
+        if photo is None:
+            return
+        self._bg_photo = photo
+        try:
+            self.bg_canvas.delete("bg")
+            self.bg_canvas.create_image(0, 0, anchor="nw", image=photo,
+                                        tags="bg")
+            self.bg_canvas.tag_lower("bg")
+        except Exception:
+            pass
+
+    def _update_wall_labels(self):
+        for theme in ("light", "dark"):
+            typ = self.appearance.get("wallpaper_%s_type" % theme)
+            value = self.appearance.get("wallpaper_%s_value" % theme) or ""
+            if typ == "image":
+                text = "本地图片：%s" % value
+            else:
+                text = "内置：%s" % wallpaper.preset_label(value)
+            self._wall_vars[theme].set(text)
+
+    def _pick_wallpaper_file(self, theme):
+        path = filedialog.askopenfilename(
+            parent=self, title="选择%s壁纸" % ("浅色" if theme == "light" else "深色"),
+            filetypes=[("图片", "*.jpg *.jpeg *.png *.bmp *.gif *.webp"),
+                       ("所有文件", "*.*")])
+        if not path:
+            return
+        try:
+            name = wallpaper.copy_local_image(theme, path)
+        except Exception as error:
+            messagebox.showerror("壁纸", "无法读取该图片：%s" % error, parent=self)
+            return
+        self.appearance["wallpaper_%s_type" % theme] = "image"
+        self.appearance["wallpaper_%s_value" % theme] = name
+        self._save_appearance()
+        self._update_wall_labels()
+        self.apply_theme()
+
+    def _choose_wallpaper_preset(self, theme):
+        pal = self.theme_mgr.pal
+        presets = wallpaper.presets_for(theme)
+        dlg = tk.Toplevel(self)
+        dlg.title("内置壁纸")
+        dlg.geometry("320x300")
+        dlg.configure(background=pal["panel_bg"])
+        dlg.transient(self)
+        dlg.grab_set()
+        lb = tk.Listbox(dlg, background=pal["panel_bg"], foreground=pal["text"],
+                        selectbackground=pal["selection_bg"],
+                        selectforeground=pal["selection_fg"],
+                        highlightthickness=0, bd=0)
+        lb.pack(fill=tk.BOTH, expand=True, padx=10, pady=10)
+        for item in presets:
+            lb.insert(tk.END, item[1])
+        lb.selection_set(0)
+        result = [None]
+
+        def ok():
+            selection = lb.curselection()
+            if selection:
+                result[0] = presets[selection[0]][0]
+            dlg.destroy()
+
+        btns = ttk.Frame(dlg, style="Panel.TFrame")
+        btns.pack(pady=(0, 10))
+        ttk.Button(btns, text="使用", style="Accent.TButton",
+                   command=ok).pack(side=tk.LEFT, padx=4)
+        ttk.Button(btns, text="取消", command=dlg.destroy).pack(side=tk.LEFT)
+        lb.bind("<Double-Button-1>", lambda e: ok())
+        self.wait_window(dlg)
+        if result[0]:
+            self.appearance["wallpaper_%s_type" % theme] = "preset"
+            self.appearance["wallpaper_%s_value" % theme] = result[0]
+            self._save_appearance()
+            self._update_wall_labels()
+            self.apply_theme()
+
+    def _apply_split_options(self):
+        side = self.appearance.get("layout") == "side"
+        try:
+            self.split.configure(orient=tk.HORIZONTAL if side else tk.VERTICAL)
+        except Exception:
+            pass
+        try:
+            self.split.paneconfigure(self.left_pane, weight=1)
+            self.split.paneconfigure(self.right_pane, weight=0,
+                                     minsize=330 if side else 250)
+        except Exception:
+            pass
+
+    def _apply_visibility(self):
+        appearance = self.appearance
+        if appearance.get("panel_log"):
+            self.log_holder.pack(side=tk.TOP, fill=tk.X)
+        else:
+            self.log_holder.pack_forget()
+
+        self.preview_box.pack_forget()
+        self.comment_box.pack_forget()
+        if appearance.get("panel_preview"):
+            self.preview_box.pack(fill=tk.X)
+        if appearance.get("panel_comments"):
+            self.comment_box.pack(fill=tk.BOTH, expand=True)
+
+        show_panel = bool(appearance.get("panel_preview")
+                          or appearance.get("panel_comments"))
+        self._show_right_pane(show_panel)
+        if show_panel:
+            self._apply_split_options()
+
+    def _show_right_pane(self, show):
+        try:
+            panes = self.split.panes()
+        except Exception:
+            panes = ()
+        is_pane = str(self.right_pane) in panes
+        if show and not is_pane:
+            try:
+                self.split.add(self.right_pane, weight=0)
+            except Exception:
+                pass
+        elif not show and is_pane:
+            try:
+                self.split.forget(self.right_pane)
+            except Exception:
+                pass
+
+    def _set_layout(self, _key, value):
+        self.appearance["layout"] = value
+        self._save_appearance()
+        self._apply_split_options()
+        if self._selected_id is not None:
+            self._on_tree_select()
+        else:
+            self._show_placeholder()
+
+    def _set_theme_value(self, _key, value):
+        self.appearance["theme"] = value
+        self._save_appearance()
+        self.apply_theme()
+
+    def _set_accent(self, _key, value):
+        self.appearance["accent"] = value
+        self._save_appearance()
+        self.apply_theme()
+
+    def _set_font_scale(self, _key, value):
+        self.appearance["font_scale"] = value
+        self._save_appearance()
+        self.apply_theme()
+
+    def _set_flag(self, key, value):
+        self.appearance[key] = bool(value)
+        self._save_appearance()
+        self._apply_visibility()
+
+    def _open_interface_settings(self):
+        pal = self.theme_mgr.pal
+        dlg = tk.Toplevel(self)
+        dlg.title("界面设置")
+        dlg.transient(self)
+        dlg.configure(background=pal["window_bg"])
+        dlg.resizable(False, False)
+        body = ttk.Frame(dlg, style="Panel.TFrame", padding=16)
+        body.pack(fill=tk.BOTH, expand=True, padx=10, pady=10)
+        holders = []
+        row = [0]
+
+        def add_label(text):
+            ttk.Label(body, text=text, style="Panel.TLabel").grid(
+                row=row[0], column=0, sticky="w", pady=6)
+
+        def add_radios(key, values, labels, callback):
+            frame = ttk.Frame(body, style="Panel.TFrame")
+            frame.grid(row=row[0], column=1, sticky="w")
+            var = tk.StringVar(value=self.appearance.get(key, values[0]))
+            holders.append(var)
+            for value in values:
+                ttk.Radiobutton(
+                    frame, text=labels.get(value, value), value=value,
+                    variable=var, style="Panel.TRadiobutton",
+                    command=lambda v=value: callback(key, v)
+                ).pack(side=tk.LEFT, padx=(0, 10))
+
+        add_label("主题")
+        add_radios("theme", ap.THEMES, ap.THEME_LABELS, self._set_theme_value)
+        row[0] += 1
+        add_label("强调色")
+        add_radios("accent", ap.ACCENTS, ap.ACCENT_LABELS, self._set_accent)
+        row[0] += 1
+        add_label("字号")
+        add_radios("font_scale", ap.FONT_SCALES, ap.FONT_LABELS,
+                   self._set_font_scale)
+        row[0] += 1
+        add_label("布局")
+        add_radios("layout", ("side", "stack"), ap.LAYOUT_LABELS,
+                   self._set_layout)
+        row[0] += 1
+
+        add_label("显示模块")
+        flags = ttk.Frame(body, style="Panel.TFrame")
+        flags.grid(row=row[0], column=1, sticky="w")
+        for key, text in (("panel_log", "日志"),
+                          ("panel_preview", "封面"),
+                          ("panel_comments", "评论")):
+            var = tk.BooleanVar(value=bool(self.appearance.get(key, True)))
+            holders.append(var)
+            ttk.Checkbutton(
+                flags, text=text, variable=var, style="Panel.TCheckbutton",
+                command=lambda k=key, v=var: self._set_flag(k, v.get())
+            ).pack(side=tk.LEFT, padx=(0, 10))
+        row[0] += 1
+
+        for theme, text in (("light", "浅色壁纸"), ("dark", "深色壁纸")):
+            add_label(text)
+            line = ttk.Frame(body, style="Panel.TFrame")
+            line.grid(row=row[0], column=1, sticky="w")
+            ttk.Label(line, textvariable=self._wall_vars[theme],
+                      style="PanelMuted.TLabel", width=22).pack(side=tk.LEFT)
+            ttk.Button(line, text="预设…",
+                       command=lambda t=theme: self._choose_wallpaper_preset(t)
+                       ).pack(side=tk.LEFT, padx=(6, 0))
+            ttk.Button(line, text="本地图片…",
+                       command=lambda t=theme: self._pick_wallpaper_file(t)
+                       ).pack(side=tk.LEFT, padx=(4, 0))
+            row[0] += 1
+
+        ttk.Button(dlg, text="关闭", command=dlg.destroy).pack(pady=(0, 12))
+        dlg._holders = holders
+        try:
+            dlg.update_idletasks()
+            x = self.winfo_rootx() + (self.winfo_width() - dlg.winfo_width()) // 2
+            y = self.winfo_rooty() + (self.winfo_height() - dlg.winfo_height()) // 3
+            dlg.geometry("+%d+%d" % (max(x, 0), max(y, 0)))
+        except Exception:
+            pass
 
     # ==================== 列表操作 ====================
     def fill_songs(self, songs, source_subdir):
@@ -286,6 +692,8 @@ class App(tk.Tk):
                 "√", s.get("name") or "", s.get("artists") or "",
                 s.get("album") or "", s.get("fee") or ""))
         self.status_var.set("共 %d 首（点击“下载”列切换勾选）" % len(songs))
+        if self.tree.get_children():
+            self.tree.selection_set("0")
 
     def _on_tree_click(self, event):
         region = self.tree.identify_region(event.x, event.y)
@@ -302,6 +710,100 @@ class App(tk.Tk):
         for iid in self.tree.get_children():
             self.checked[iid] = value
             self.tree.set(iid, "sel", "√" if value else "")
+
+    # ==================== 选中 / 封面 / 评论 ====================
+    def _cover_size(self):
+        return 220 if self.appearance.get("layout") == "side" else 130
+
+    def _show_placeholder(self):
+        try:
+            size = self._cover_size()
+            image = cover.placeholder(self.theme_mgr.pal, size)
+            self._cover_photo = cover.to_photo(
+                image, size, self, self.theme_mgr.pal["panel_bg"])
+            self.cover_label.configure(image=self._cover_photo)
+        except Exception:
+            pass
+
+    def _on_tree_select(self, event=None):
+        selection = self.tree.selection()
+        if not selection:
+            return
+        iid = selection[0]
+        try:
+            song = self.songs[int(iid)]
+        except (ValueError, IndexError):
+            return
+        song_id = song.get("id")
+        self._selected_id = song_id
+        self.song_title.configure(text=song.get("name") or "未知歌曲")
+        self.song_artist.configure(text=song.get("artists") or "")
+        self.song_album.configure(text=song.get("album") or "")
+
+        self._cover_seq += 1
+        seq = self._cover_seq
+        want_cover = bool(self.appearance.get("panel_preview"))
+        want_comments = bool(self.appearance.get("panel_comments"))
+        url = song.get("cover") or ""
+
+        if want_cover:
+            self._show_placeholder()
+        if not want_cover and not want_comments:
+            return
+
+        def work():
+            image = None
+            comments = None
+            if want_cover:
+                try:
+                    image = cover.fetch_image(song_id, url)
+                except Exception:
+                    image = None
+            if want_comments:
+                try:
+                    comments = nd.get_hot_comments(song_id, 30)
+                except Exception:
+                    comments = []
+            self.q.put(("song_media", (seq, image, comments)))
+
+        thread = threading.Thread(target=work, name="song-media")
+        thread.daemon = True
+        thread.start()
+
+    def _render_media(self, payload):
+        seq, image, comments = payload
+        if seq != self._cover_seq:
+            return
+        pal = self.theme_mgr.pal
+        if image is not None and self.appearance.get("panel_preview"):
+            try:
+                size = self._cover_size()
+                self._cover_photo = cover.to_photo(
+                    image, size, self, pal["panel_bg"])
+                self.cover_label.configure(image=self._cover_photo)
+            except Exception:
+                self._show_placeholder()
+        elif self.appearance.get("panel_preview"):
+            self._show_placeholder()
+        if comments is not None:
+            self._render_comments(comments)
+
+    def _render_comments(self, comments):
+        try:
+            self.comment_text.configure(state=tk.NORMAL)
+            self.comment_text.delete("1.0", tk.END)
+            if not comments:
+                self.comment_text.insert(tk.END, "暂无热门评论\n")
+            else:
+                for item in comments:
+                    head = "%s · %s 赞" % (item.get("user") or "匿名",
+                                          item.get("liked", 0))
+                    self.comment_text.insert(tk.END, head + "\n")
+                    self.comment_text.insert(
+                        tk.END, (item.get("content") or "") + "\n\n")
+            self.comment_text.configure(state=tk.DISABLED)
+        except Exception:
+            pass
 
     # ==================== 后台任务 ====================
     def _run_async(self, func, on_done=None):
@@ -335,6 +837,8 @@ class App(tk.Tk):
                         on_done(result)
                 elif kind == "download_done":
                     self._download_finished(payload)
+                elif kind == "song_media":
+                    self._render_media(payload)
         except queue.Empty:
             pass
         self.after(100, self._poll)
@@ -378,9 +882,11 @@ class App(tk.Tk):
             details = nd.get_songs_detail([sid])
             out = []
             for t in details:
+                album = t.get("al") or {}
                 out.append({"id": t["id"], "name": t.get("name", ""),
                             "artists": nd.join_artists(t),
-                            "album": (t.get("al") or {}).get("name", "")})
+                            "album": album.get("name", ""),
+                            "cover": album.get("picUrl", "")})
             return out
         self._run_async(load, lambda songs: self._on_songs_loaded(songs, "单曲"))
 
@@ -466,9 +972,11 @@ class App(tk.Tk):
     def _tracks_to_songs(self, tracks):
         out = []
         for t in tracks:
+            album = t.get("al") or {}
             out.append({"id": t["id"], "name": t.get("name", ""),
                         "artists": nd.join_artists(t),
-                        "album": (t.get("al") or {}).get("name", "")})
+                        "album": album.get("name", ""),
+                        "cover": album.get("picUrl", "")})
         return out
 
     def _on_songs_loaded(self, songs, source_subdir):
@@ -481,12 +989,17 @@ class App(tk.Tk):
 
     def _choose(self, title, names):
         """简单的单选弹窗，返回索引或 None"""
+        pal = self.theme_mgr.pal
         dlg = tk.Toplevel(self)
         dlg.title(title)
         dlg.geometry("360x380")
+        dlg.configure(background=pal["panel_bg"])
         dlg.transient(self)
         dlg.grab_set()
-        lb = tk.Listbox(dlg)
+        lb = tk.Listbox(dlg, background=pal["panel_bg"], foreground=pal["text"],
+                        selectbackground=pal["selection_bg"],
+                        selectforeground=pal["selection_fg"],
+                        highlightthickness=0, bd=0)
         lb.pack(fill=tk.BOTH, expand=True, padx=8, pady=8)
         for n in names:
             lb.insert(tk.END, n)
@@ -498,9 +1011,10 @@ class App(tk.Tk):
             if sel:
                 result[0] = sel[0]
             dlg.destroy()
-        btns = ttk.Frame(dlg)
+        btns = ttk.Frame(dlg, style="Panel.TFrame")
         btns.pack(pady=(0, 8))
-        ttk.Button(btns, text="确定", command=ok).pack(side=tk.LEFT, padx=4)
+        ttk.Button(btns, text="确定", style="Accent.TButton",
+                   command=ok).pack(side=tk.LEFT, padx=4)
         ttk.Button(btns, text="取消", command=dlg.destroy).pack(side=tk.LEFT)
         lb.bind("<Double-Button-1>", lambda e: ok())
         self.wait_window(dlg)
@@ -570,7 +1084,21 @@ class App(tk.Tk):
         cfg["level"] = self.quality.get()
         cfg["with_lyric"] = bool(self.with_lyric.get())
         cfg["cookie"] = self.cookie
+        cfg["appearance"] = dict(self.appearance)
         nd.save_config(cfg)
+        self.cfg = cfg
+
+    def _save_appearance(self):
+        cfg = nd.load_config()
+        cfg["appearance"] = dict(self.appearance)
+        if "activated" in self.cfg:
+            cfg["activated"] = self.cfg["activated"]
+        nd.save_config(cfg)
+        self.cfg = cfg
+        try:
+            self.status_var.set("界面设置已保存")
+        except Exception:
+            pass
 
     def set_output_dir(self):
         d = filedialog.askdirectory(initialdir=self.output_dir, parent=self)
@@ -581,7 +1109,7 @@ class App(tk.Tk):
 
     def login_account(self):
         if not windows_login.is_available():
-            messagebox.showinfo("提示", "当前 XP 版仅支持手动填写 Cookie。", parent=self)
+            messagebox.showinfo("提示", "当前版本仅支持手动填写 Cookie。", parent=self)
             return
         if self.login_running:
             self.status_var.set("登录窗口已打开，请完成登录或取消")
@@ -638,7 +1166,7 @@ class App(tk.Tk):
         messagebox.showinfo(
             "关于",
             "%s v%s\n\n单页图形版：搜索 / 单曲 / 歌手 / 歌单 / 榜单 / 每日推荐\n"
-            "歌词由勾选框控制；文件按来源分文件夹保存。\n"
+            "支持深浅主题、壁纸、封面预览与热门评论。\n"
             "激活码 / QQ 群：%s\n"
             "当前下载目录:\n%s" % (APP_NAME, nd.APP_VERSION, QQ_GROUP,
                                    self.output_dir),

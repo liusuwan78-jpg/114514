@@ -2,10 +2,23 @@
 <resources>
     <style name="AppTheme" parent="android:Theme.Material.Light">
         <item name="android:fontFamily">sans</item>
-        <item name="android:colorPrimary">#C20C0C</item>
-        <item name="android:colorPrimaryDark">#8F0808</item>
-        <item name="android:colorAccent">#C20C0C</item>
-        <item name="android:navigationBarColor">#FFFFFF</item>
+        <item name="android:windowBackground">@color/light_window_bg</item>
+        <item name="android:colorPrimary">@color/accent_red</item>
+        <item name="android:colorPrimaryDark">@color/accent_red_dark</item>
+        <item name="android:colorAccent">@color/accent_red</item>
+        <item name="android:statusBarColor">@color/light_window_bg</item>
+        <item name="android:navigationBarColor">@color/light_window_bg</item>
+        <item name="android:windowLightStatusBar">true</item>
+    </style>
+
+    <style name="AppTheme.Dark" parent="android:Theme.Material">
+        <item name="android:fontFamily">sans</item>
+        <item name="android:windowBackground">@color/dark_window_bg</item>
+        <item name="android:colorPrimary">@color/accent_red</item>
+        <item name="android:colorPrimaryDark">@color/accent_red_dark</item>
+        <item name="android:colorAccent">@color/accent_red</item>
+        <item name="android:statusBarColor">@color/dark_window_bg</item>
+        <item name="android:navigationBarColor">@color/dark_window_bg</item>
         <item name="android:windowLightStatusBar">false</item>
     </style>
 </resources>
