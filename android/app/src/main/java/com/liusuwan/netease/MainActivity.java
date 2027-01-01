@@ -19,7 +19,6 @@ import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
 import android.provider.DocumentsContract;
-import android.util.SparseBooleanArray;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
@@ -34,7 +33,6 @@ import android.widget.LinearLayout;
 import android.widget.ListView;
 import android.widget.ProgressBar;
 import android.widget.ScrollView;
-import android.widget.Spinner;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -66,7 +64,9 @@ public class MainActivity extends Activity {
     private SharedPreferences preferences;
     private NeteaseApi api;
     private Appearance.Palette palette;
-    private Spinner modeSpinner;
+    private Button modeButton;
+    private int modeIndex;
+    private String[] modeLabels;
     private EditText keywordInput;
     private Button actionButton;
     private Button settingsButton;
@@ -77,6 +77,9 @@ public class MainActivity extends Activity {
     private ListView songList;
     private ProgressBar progressBar;
     private TextView statusText;
+    private TextView taskTitle;
+    private TextView taskText;
+    private LinearLayout taskContainer;
     private TextView logText;
     private TextView brandTitle;
     private ScrollView logScroll;
@@ -110,10 +113,6 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         preferences = getSharedPreferences("settings", MODE_PRIVATE);
-        if (!preferences.contains(Appearance.KEY_LAYOUT)
-                && getResources().getConfiguration().screenWidthDp < 600) {
-            preferences.edit().putString(Appearance.KEY_LAYOUT, "stack").apply();
-        }
         // 先应用主题，保证 Dialog / 下拉层与主界面一致
         setTheme(Appearance.isDark(this, preferences)
                 ? R.style.AppTheme_Dark : R.style.AppTheme);
@@ -121,7 +120,8 @@ public class MainActivity extends Activity {
         palette = Appearance.palette(this, preferences);
         api = new NeteaseApi(preferences.getString("cookie", ""));
 
-        modeSpinner = (Spinner) findViewById(R.id.mode_spinner);
+        modeButton = (Button) findViewById(R.id.mode_button);
+        modeLabels = getResources().getStringArray(R.array.modes);
         keywordInput = (EditText) findViewById(R.id.keyword_input);
         actionButton = (Button) findViewById(R.id.action_button);
         settingsButton = (Button) findViewById(R.id.settings_button);
@@ -132,6 +132,9 @@ public class MainActivity extends Activity {
         songList = (ListView) findViewById(R.id.song_list);
         progressBar = (ProgressBar) findViewById(R.id.progress_bar);
         statusText = (TextView) findViewById(R.id.status_text);
+        taskContainer = (LinearLayout) findViewById(R.id.task_container);
+        taskTitle = (TextView) findViewById(R.id.task_title);
+        taskText = (TextView) findViewById(R.id.task_text);
         logText = (TextView) findViewById(R.id.log_text);
         logScroll = (ScrollView) findViewById(R.id.log_scroll);
         wallpaperImage = (ImageView) findViewById(R.id.wallpaper_image);
@@ -183,15 +186,13 @@ public class MainActivity extends Activity {
             }
         });
 
-        songAdapter = new SongAdapter(songList, palette,
-                Appearance.fontScale(preferences));
+        songAdapter = new SongAdapter(palette, Appearance.fontScale(preferences));
         songList.setAdapter(songAdapter);
-        songList.setChoiceMode(ListView.CHOICE_MODE_MULTIPLE);
+        songList.setChoiceMode(ListView.CHOICE_MODE_NONE);
         songList.setOnItemClickListener(new AdapterView.OnItemClickListener() {
             @Override
             public void onItemClick(AdapterView<?> parent, View view, int position, long id) {
                 loadPreview(songs.get(position));
-                songAdapter.notifyDataSetChanged();
             }
         });
         setupSplitDrag();
@@ -206,16 +207,27 @@ public class MainActivity extends Activity {
                 preferences.edit().putBoolean("with_lyric", isChecked).apply();
             }
         });
-        modeSpinner.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+        modeButton.setOnClickListener(new View.OnClickListener() {
             @Override
-            public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
-                updateMode(position);
-            }
-
-            @Override
-            public void onNothingSelected(AdapterView<?> parent) {
+            public void onClick(View view) {
+                if (busy) {
+                    return;
+                }
+                new AlertDialog.Builder(MainActivity.this)
+                        .setTitle("选择功能")
+                        .setSingleChoiceItems(modeLabels, modeIndex,
+                                new DialogInterface.OnClickListener() {
+                                    @Override
+                                    public void onClick(DialogInterface dialog, int which) {
+                                        setMode(which);
+                                        dialog.dismiss();
+                                    }
+                                })
+                        .setNegativeButton("取消", null)
+                        .show();
             }
         });
+        setMode(0);
         actionButton.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View view) {
@@ -265,6 +277,12 @@ public class MainActivity extends Activity {
         }, 400);
     }
 
+    private void setMode(int position) {
+        modeIndex = position;
+        modeButton.setText(modeLabels[position] + "  ▾");
+        updateMode(position);
+    }
+
     private void updateMode(int position) {
         String[] labels = {"搜索", "获取", "热门", "获取", "载入", "载入"};
         String[] hints = {"输入歌曲名", "输入歌曲 ID 或链接", "输入歌手名",
@@ -278,7 +296,7 @@ public class MainActivity extends Activity {
         if (busy) {
             return;
         }
-        final int mode = modeSpinner.getSelectedItemPosition();
+        final int mode = modeIndex;
         final String keyword = keywordInput.getText().toString().trim();
         if (mode < 4 && keyword.length() == 0) {
             toast("请先输入内容");
@@ -511,31 +529,24 @@ public class MainActivity extends Activity {
         songs.clear();
         songs.addAll(loaded);
         songAdapter.setSongs(songs);
-        for (int i = 0; i < loaded.size(); i++) {
-            songList.setItemChecked(i, true);
-        }
-        songAdapter.notifyDataSetChanged();
+        songAdapter.setAll(true);
         sourceDirectory = FileRules.sourceDirectory(sourceKind, sourceName);
-        statusText.setText("共 " + loaded.size() + " 首，点击歌曲可切换勾选");
+        statusText.setText("共 " + loaded.size() + " 首，点勾选框选择下载，点歌曲预览");
         appendLog("已加载 " + loaded.size() + " 首，分类目录: " + sourceDirectory);
         loadPreview(loaded.get(0));
     }
 
     private void checkAll(boolean checked) {
-        for (int i = 0; i < songs.size(); i++) {
-            songList.setItemChecked(i, checked);
-        }
-        songAdapter.notifyDataSetChanged();
+        songAdapter.setAll(checked);
     }
 
     private void startDownload() {
         if (busy) {
             return;
         }
-        SparseBooleanArray checked = songList.getCheckedItemPositions();
         final ArrayList<Song> selected = new ArrayList<Song>();
         for (int i = 0; i < songs.size(); i++) {
-            if (checked.get(i)) {
+            if (songAdapter.isChecked(i)) {
                 selected.add(songs.get(i));
             }
         }
@@ -548,6 +559,7 @@ public class MainActivity extends Activity {
         downloading = true;
         progressBar.setIndeterminate(false);
         progressBar.setProgress(0);
+        taskText.setText("准备下载 " + selected.size() + " 首…");
         updateControls();
         final DownloadStorage outputStorage = createDownloadStorage();
         final String quality = preferences.getString("level", "exhigh");
@@ -574,6 +586,8 @@ public class MainActivity extends Activity {
                             @Override
                             public void run() {
                                 progressBar.setProgress(total == 0 ? 0 : current * 100 / total);
+                                taskText.setText("正在下载 " + current + "/" + total
+                                        + "：" + nullToEmpty(songName));
                                 statusText.setText("[" + current + "/" + total + "] "
                                         + nullToEmpty(songName));
                             }
@@ -589,6 +603,7 @@ public class MainActivity extends Activity {
                                 busy = false;
                                 downloading = false;
                                 progressBar.setProgress(100);
+                                taskText.setText("已完成：成功 " + succeeded + " / " + total);
                                 statusText.setText("完成：成功 " + succeeded + " / " + total);
                                 appendLog("完成：成功 " + succeeded + " / " + total
                                         + "，保存在 " + directory);
@@ -611,6 +626,7 @@ public class MainActivity extends Activity {
                                 busy = false;
                                 downloading = false;
                                 progressBar.setProgress(0);
+                                taskText.setText("下载失败：下载位置不可用");
                                 statusText.setText("下载失败：下载位置不可用");
                                 updateControls();
                                 new AlertDialog.Builder(MainActivity.this)
@@ -640,8 +656,8 @@ public class MainActivity extends Activity {
         selectAllButton.setEnabled(!busy);
         selectNoneButton.setEnabled(!busy);
         lyricCheckbox.setEnabled(!busy);
-        modeSpinner.setEnabled(!busy);
-        keywordInput.setEnabled(!busy && modeSpinner.getSelectedItemPosition() < 4);
+        modeButton.setEnabled(!busy);
+        keywordInput.setEnabled(!busy && modeIndex < 4);
     }
 
     private void showSettings() {
@@ -684,7 +700,7 @@ public class MainActivity extends Activity {
         float scale = Appearance.fontScale(preferences);
         findViewById(R.id.content_root).setBackgroundColor(palette.windowBg);
 
-        modeSpinner.setBackgroundColor(palette.panelAlt);
+        styleButton(modeButton, false);
         styleButton(settingsButton, false);
         styleButton(actionButton, false);
         styleButton(downloadButton, true);
@@ -705,6 +721,14 @@ public class MainActivity extends Activity {
 
         statusText.setTextColor(palette.text);
         statusText.setTextSize(Appearance.sp(14f, scale));
+        GradientDrawable taskShape = new GradientDrawable();
+        taskShape.setColor(palette.panelBg);
+        taskShape.setCornerRadius(dp(10));
+        taskContainer.setBackground(taskShape);
+        taskTitle.setTextColor(palette.text);
+        taskTitle.setTextSize(Appearance.sp(13f, scale));
+        taskText.setTextColor(palette.textMuted);
+        taskText.setTextSize(Appearance.sp(13f, scale));
         logText.setTextColor(palette.text);
         logText.setTextSize(Appearance.sp(12f, scale));
         logScroll.setBackgroundColor(palette.logBg);
@@ -737,9 +761,7 @@ public class MainActivity extends Activity {
         keywordInput.setTextColor(palette.text);
         keywordInput.setHintTextColor(palette.textMuted);
         if (Build.VERSION.SDK_INT >= 21) {
-            ColorStateList border = ColorStateList.valueOf(palette.border);
-            keywordInput.setBackgroundTintList(border);
-            modeSpinner.setBackgroundTintList(border);
+            keywordInput.setBackgroundTintList(ColorStateList.valueOf(palette.border));
         }
 
         getWindow().setStatusBarColor(palette.windowBg);
@@ -960,7 +982,8 @@ public class MainActivity extends Activity {
                 Appearance.KEY_PANEL_PREVIEW, Appearance.KEY_PANEL_COMMENTS};
         final boolean[] checked = new boolean[keys.length];
         for (int i = 0; i < keys.length; i++) {
-            checked[i] = preferences.getBoolean(keys[i], true);
+            checked[i] = preferences.getBoolean(keys[i],
+                    !Appearance.KEY_PANEL_LOG.equals(keys[i]));
         }
         new AlertDialog.Builder(this)
                 .setTitle("显示模块")
@@ -1195,7 +1218,7 @@ public class MainActivity extends Activity {
     private void applyPanelVisibility() {
         boolean preview = preferences.getBoolean(Appearance.KEY_PANEL_PREVIEW, true);
         boolean comments = preferences.getBoolean(Appearance.KEY_PANEL_COMMENTS, true);
-        boolean logs = preferences.getBoolean(Appearance.KEY_PANEL_LOG, true);
+        boolean logs = preferences.getBoolean(Appearance.KEY_PANEL_LOG, false);
         previewContainer.setVisibility(preview ? View.VISIBLE : View.GONE);
         commentContainer.setVisibility(comments ? View.VISIBLE : View.GONE);
         boolean showPanel = preview || comments;
@@ -1585,7 +1608,7 @@ public class MainActivity extends Activity {
     private void showAbout() {
         new AlertDialog.Builder(this)
                 .setTitle("关于")
-                .setMessage("小云下载 Android v2.0.1\n\n"
+                .setMessage("小云下载 Android v2.0.2\n\n"
                         + "支持搜索、单曲、歌手、歌单、榜单和每日推荐。\n"
                         + "支持深浅主题、壁纸、封面预览、热门评论、临时试听与界面自定义。\n"
                         + "QQ 群：1002946359（设置 → 加入 QQ 群）\n"

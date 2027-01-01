@@ -1,12 +1,12 @@
 package com.liusuwan.netease;
 
 import android.content.res.ColorStateList;
+import android.util.SparseBooleanArray;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.BaseAdapter;
 import android.widget.CheckBox;
-import android.widget.ListView;
 import android.widget.TextView;
 
 import java.util.ArrayList;
@@ -14,16 +14,16 @@ import java.util.List;
 
 /**
  * 歌曲列表适配器：控制行内文字颜色 / 字号 / 复选框强调色，跟随主题变化。
+ * 勾选状态由适配器自己维护：只有点复选框才会勾选，点行内其他区域用于预览。
  */
 public class SongAdapter extends BaseAdapter {
 
-    private final ListView listView;
     private final List<Song> songs = new ArrayList<Song>();
+    private final SparseBooleanArray checked = new SparseBooleanArray();
     private Appearance.Palette palette;
     private float scale;
 
-    public SongAdapter(ListView listView, Appearance.Palette palette, float scale) {
-        this.listView = listView;
+    public SongAdapter(Appearance.Palette palette, float scale) {
         this.palette = palette;
         this.scale = scale;
     }
@@ -36,8 +36,23 @@ public class SongAdapter extends BaseAdapter {
 
     public void setSongs(List<Song> loaded) {
         songs.clear();
+        checked.clear();
         if (loaded != null) {
             songs.addAll(loaded);
+        }
+        notifyDataSetChanged();
+    }
+
+    public boolean isChecked(int position) {
+        return checked.get(position, false);
+    }
+
+    public void setAll(boolean value) {
+        checked.clear();
+        if (value) {
+            for (int i = 0; i < songs.size(); i++) {
+                checked.put(i, true);
+            }
         }
         notifyDataSetChanged();
     }
@@ -58,7 +73,7 @@ public class SongAdapter extends BaseAdapter {
     }
 
     @Override
-    public View getView(int position, View convertView, ViewGroup parent) {
+    public View getView(final int position, View convertView, ViewGroup parent) {
         View view = convertView;
         if (view == null) {
             view = LayoutInflater.from(parent.getContext())
@@ -77,7 +92,14 @@ public class SongAdapter extends BaseAdapter {
         meta.setTextSize(13f * scale);
         view.setBackgroundColor(palette.panelBg);
         check.setButtonTintList(ColorStateList.valueOf(palette.accent));
-        check.setChecked(listView.isItemChecked(position));
+        check.setChecked(checked.get(position, false));
+        check.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                checked.put(position, !checked.get(position, false));
+                notifyDataSetChanged();
+            }
+        });
         return view;
     }
 
