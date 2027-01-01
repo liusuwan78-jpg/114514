@@ -68,7 +68,7 @@ jobs:
         if: startsWith(github.ref, 'refs/heads/main')
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: android-v2.0.0
+          tag_name: android-v2.0.1
           name: 小云下载 Android v2.0.0
           body: |
             ## 安卓图形界面版 v2.0.0

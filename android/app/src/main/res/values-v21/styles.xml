@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <style name="AppTheme" parent="android:Theme.Material.Light">
+    <style name="AppTheme" parent="android:Theme.Material.Light.NoActionBar">
         <item name="android:fontFamily">sans</item>
         <item name="android:windowBackground">@color/light_window_bg</item>
         <item name="android:colorPrimary">@color/accent_red</item>
@@ -11,7 +11,7 @@
         <item name="android:windowLightStatusBar">true</item>
     </style>
 
-    <style name="AppTheme.Dark" parent="android:Theme.Material">
+    <style name="AppTheme.Dark" parent="android:Theme.Material.NoActionBar">
         <item name="android:fontFamily">sans</item>
         <item name="android:windowBackground">@color/dark_window_bg</item>
         <item name="android:colorPrimary">@color/accent_red</item>

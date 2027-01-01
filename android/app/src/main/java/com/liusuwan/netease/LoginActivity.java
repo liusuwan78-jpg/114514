@@ -6,6 +6,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.view.View;
 import android.webkit.CookieManager;
 import android.webkit.WebChromeClient;
 import android.webkit.WebSettings;
@@ -35,11 +36,19 @@ public class LoginActivity extends Activity {
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        setTheme(Appearance.isDark(this, getSharedPreferences("settings", MODE_PRIVATE))
+                ? R.style.AppTheme_Dark : R.style.AppTheme);
         super.onCreate(savedInstanceState);
         setTitle("网易云账号登录");
         setContentView(R.layout.activity_login);
         progressBar = (ProgressBar) findViewById(R.id.login_progress);
         webView = (WebView) findViewById(R.id.login_webview);
+        findViewById(R.id.login_back).setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                finish();
+            }
+        });
 
         CookieManager cookieManager = CookieManager.getInstance();
         cookieManager.setAcceptCookie(true);

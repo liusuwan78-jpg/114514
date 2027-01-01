@@ -9,6 +9,7 @@ import android.content.res.ColorStateList;
 import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.drawable.BitmapDrawable;
+import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
@@ -76,6 +77,7 @@ public class MainActivity extends Activity {
     private ProgressBar progressBar;
     private TextView statusText;
     private TextView logText;
+    private TextView brandTitle;
     private ScrollView logScroll;
     private ImageView wallpaperImage;
     private View wallpaperScrim;
@@ -102,6 +104,10 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         preferences = getSharedPreferences("settings", MODE_PRIVATE);
+        if (!preferences.contains(Appearance.KEY_LAYOUT)
+                && getResources().getConfiguration().screenWidthDp < 600) {
+            preferences.edit().putString(Appearance.KEY_LAYOUT, "stack").apply();
+        }
         // 先应用主题，保证 Dialog / 下拉层与主界面一致
         setTheme(Appearance.isDark(this, preferences)
                 ? R.style.AppTheme_Dark : R.style.AppTheme);
@@ -124,6 +130,7 @@ public class MainActivity extends Activity {
         logScroll = (ScrollView) findViewById(R.id.log_scroll);
         wallpaperImage = (ImageView) findViewById(R.id.wallpaper_image);
         wallpaperScrim = findViewById(R.id.wallpaper_scrim);
+        brandTitle = (TextView) findViewById(R.id.brand_title);
         splitContainer = (LinearLayout) findViewById(R.id.split_container);
         listContainer = (LinearLayout) findViewById(R.id.list_container);
         panelContainer = (LinearLayout) findViewById(R.id.panel_container);
@@ -662,6 +669,8 @@ public class MainActivity extends Activity {
         logScroll.setBackgroundColor(palette.logBg);
 
         songList.setBackgroundColor(palette.panelBg);
+        songList.setDivider(new ColorDrawable(palette.border));
+        songList.setDividerHeight(dp(1));
         songAdapter.setPalette(palette, scale);
 
         GradientDrawable panelShape = new GradientDrawable();
@@ -681,6 +690,16 @@ public class MainActivity extends Activity {
         commentText.setTextSize(Appearance.sp(13f, scale));
         splitHandle.setBackgroundColor(palette.border);
         coverImage.setBackgroundColor(palette.panelAlt);
+
+        brandTitle.setTextColor(palette.accent);
+        brandTitle.setTextSize(Appearance.sp(20f, scale));
+        keywordInput.setTextColor(palette.text);
+        keywordInput.setHintTextColor(palette.textMuted);
+        if (Build.VERSION.SDK_INT >= 21) {
+            ColorStateList border = ColorStateList.valueOf(palette.border);
+            keywordInput.setBackgroundTintList(border);
+            modeSpinner.setBackgroundTintList(border);
+        }
 
         getWindow().setStatusBarColor(palette.windowBg);
         getWindow().setNavigationBarColor(palette.windowBg);
@@ -1037,7 +1056,13 @@ public class MainActivity extends Activity {
         boolean side = !"stack".equals(preferences.getString(Appearance.KEY_LAYOUT, "side"));
         splitContainer.setOrientation(side
                 ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
-        int panelSize = dp(side ? 300 : 240);
+        int panelSize;
+        if (side) {
+            panelSize = Math.min(dp(300),
+                    (int) (getResources().getDisplayMetrics().widthPixels * 0.55f));
+        } else {
+            panelSize = dp(280);
+        }
         LinearLayout.LayoutParams listParams =
                 (LinearLayout.LayoutParams) listContainer.getLayoutParams();
         LinearLayout.LayoutParams panelParams =
@@ -1054,7 +1079,9 @@ public class MainActivity extends Activity {
             handleParams.width = dp(6);
             handleParams.height = LinearLayout.LayoutParams.MATCH_PARENT;
             handleParams.weight = 0;
-            setCoverSize(200);
+            int coverSize = Math.min(160,
+                    (int) (panelSize / getResources().getDisplayMetrics().density) - 16);
+            setCoverSize(Math.max(120, coverSize));
         } else {
             listParams.width = LinearLayout.LayoutParams.MATCH_PARENT;
             listParams.height = 0;
@@ -1415,7 +1442,7 @@ public class MainActivity extends Activity {
     private void showAbout() {
         new AlertDialog.Builder(this)
                 .setTitle("关于")
-                .setMessage("小云下载 Android v2.0.0\n\n"
+                .setMessage("小云下载 Android v2.0.1\n\n"
                         + "支持搜索、单曲、歌手、歌单、榜单和每日推荐。\n"
                         + "支持深浅主题、壁纸、封面预览、热门评论与界面自定义。\n"
                         + "QQ 群：1002946359（设置 → 加入 QQ 群）\n"

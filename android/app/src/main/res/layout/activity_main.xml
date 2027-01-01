@@ -22,6 +22,16 @@
         android:orientation="vertical"
         android:padding="12dp">
 
+        <TextView
+            android:id="@+id/brand_title"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:paddingTop="2dp"
+            android:paddingBottom="6dp"
+            android:text="@string/app_name"
+            android:textSize="20sp"
+            android:textStyle="bold" />
+
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -141,14 +151,17 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:paddingTop="4dp"
+                    android:singleLine="true"
+                    android:ellipsize="end"
                     android:text="就绪。输入关键词后搜索。"
                     android:textSize="14sp" />
 
                 <ScrollView
                     android:id="@+id/log_scroll"
                     android:layout_width="match_parent"
-                    android:layout_height="88dp"
+                    android:layout_height="72dp"
                     android:layout_marginTop="4dp"
+                    android:clipToPadding="false"
                     android:padding="6dp">
 
                     <TextView
@@ -232,7 +245,9 @@
                         android:layout_width="match_parent"
                         android:layout_height="0dp"
                         android:layout_weight="1"
-                        android:paddingTop="4dp">
+                        android:clipToPadding="false"
+                        android:paddingTop="4dp"
+                        android:paddingBottom="8dp">
 
                         <TextView
                             android:id="@+id/comment_text"
