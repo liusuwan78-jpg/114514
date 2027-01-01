@@ -96,6 +96,8 @@ public class MainActivity extends Activity {
     private Button previewButton;
     private PreviewPlayer previewPlayer;
     private long previewSongId = -1L;
+    private int previewRequest;
+    private boolean previewPreparing;
     private SongAdapter songAdapter;
     private String sourceDirectory = "搜索";
     private String pendingWallpaperTheme = "light";
@@ -1215,15 +1217,21 @@ public class MainActivity extends Activity {
         if (song == null) {
             return;
         }
-        if (previewPlayer != null && previewPlayer.isActive()) {
-            previewPlayer.stop();
+        if (previewPreparing || (previewPlayer != null && previewPlayer.isActive())) {
+            previewPreparing = false;
+            previewRequest++;
+            if (previewPlayer != null) {
+                previewPlayer.stop();
+            }
             updatePreviewButton(false);
             appendLog("已停止试听，临时文件已删除");
             return;
         }
         previewSongId = song.id;
-        previewButton.setEnabled(false);
-        previewButton.setText("准备试听…");
+        previewPreparing = true;
+        final int request = ++previewRequest;
+        previewButton.setEnabled(true);
+        previewButton.setText("取消试听");
         appendLog("试听: " + nullToEmpty(song.name) + " - " + nullToEmpty(song.artists)
                 + "（临时下载，播完自动删除）");
         new Thread(new Runnable() {
@@ -1253,7 +1261,8 @@ public class MainActivity extends Activity {
                 handler.post(new Runnable() {
                     @Override
                     public void run() {
-                        if (selectedSongId != song.id) {
+                        previewPreparing = false;
+                        if (request != previewRequest || selectedSongId != song.id) {
                             updatePreviewButton(false);
                             return;
                         }
@@ -1271,6 +1280,8 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        previewPreparing = false;
+        previewRequest++;
         if (previewPlayer != null) {
             previewPlayer.release();
         }
@@ -1283,13 +1294,24 @@ public class MainActivity extends Activity {
         }
         selectedSong = song;
         selectedSongId = song.id;
-        if (previewPlayer != null && previewPlayer.isActive() && previewSongId != song.id) {
-            previewPlayer.stop();
+        if ((previewPreparing
+                || (previewPlayer != null && previewPlayer.isActive()))
+                && previewSongId != song.id) {
+            previewPreparing = false;
+            previewRequest++;
+            if (previewPlayer != null) {
+                previewPlayer.stop();
+            }
             appendLog("已停止试听，临时文件已删除");
         }
         previewButton.setEnabled(true);
-        previewButton.setText(previewPlayer != null && previewPlayer.isActive()
-                ? "停止试听" : "试听（临时）");
+        if (previewPreparing) {
+            previewButton.setText("取消试听");
+        } else if (previewPlayer != null && previewPlayer.isActive()) {
+            previewButton.setText("停止试听");
+        } else {
+            previewButton.setText("试听（临时）");
+        }
         panelTitle.setText(nullToEmpty(song.name));
         panelArtist.setText(nullToEmpty(song.artists));
         panelAlbum.setText(nullToEmpty(song.album));

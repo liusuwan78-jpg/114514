@@ -49,7 +49,7 @@ public class PreviewPlayer {
             @Override
             public void run() {
                 try {
-                    download(address, target);
+                    download(address, target, gen);
                     if (gen != generation) {
                         target.delete();
                         return;
@@ -144,7 +144,7 @@ public class PreviewPlayer {
         stop();
     }
 
-    private static void download(String address, File target) throws Exception {
+    private void download(String address, File target, int gen) throws Exception {
         HttpURLConnection connection = null;
         InputStream input = null;
         FileOutputStream output = null;
@@ -160,6 +160,9 @@ public class PreviewPlayer {
             byte[] buffer = new byte[8192];
             int read;
             while ((read = input.read(buffer)) != -1) {
+                if (gen != generation) {
+                    return;
+                }
                 output.write(buffer, 0, read);
             }
         } finally {
