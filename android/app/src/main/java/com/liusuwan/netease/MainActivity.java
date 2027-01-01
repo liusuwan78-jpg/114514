@@ -13,6 +13,7 @@ import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
 import android.os.Handler;
@@ -92,6 +93,9 @@ public class MainActivity extends Activity {
     private TextView panelArtist;
     private TextView panelAlbum;
     private TextView commentText;
+    private Button previewButton;
+    private PreviewPlayer previewPlayer;
+    private long previewSongId = -1L;
     private SongAdapter songAdapter;
     private String sourceDirectory = "搜索";
     private String pendingWallpaperTheme = "light";
@@ -142,6 +146,40 @@ public class MainActivity extends Activity {
         panelArtist = (TextView) findViewById(R.id.panel_artist);
         panelAlbum = (TextView) findViewById(R.id.panel_album);
         commentText = (TextView) findViewById(R.id.comment_text);
+        previewButton = (Button) findViewById(R.id.preview_button);
+
+        File[] cachedFiles = getCacheDir().listFiles();
+        if (cachedFiles != null) {
+            for (File cached : cachedFiles) {
+                if (cached.getName().startsWith("preview_")) {
+                    cached.delete();
+                }
+            }
+        }
+        previewPlayer = new PreviewPlayer(getCacheDir(), new PreviewPlayer.Listener() {
+            @Override
+            public void onPlaying() {
+                updatePreviewButton(true);
+            }
+
+            @Override
+            public void onFinished() {
+                updatePreviewButton(false);
+                appendLog("试听结束，临时文件已删除");
+            }
+
+            @Override
+            public void onError(String message) {
+                updatePreviewButton(false);
+                appendLog("[试听失败] " + message);
+            }
+        });
+        previewButton.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                togglePreview();
+            }
+        });
 
         songAdapter = new SongAdapter(songList, palette,
                 Appearance.fontScale(preferences));
@@ -648,6 +686,7 @@ public class MainActivity extends Activity {
         styleButton(settingsButton, false);
         styleButton(actionButton, false);
         styleButton(downloadButton, true);
+        styleButton(previewButton, false);
         styleButton(selectAllButton, false);
         styleButton(selectNoneButton, false);
 
@@ -1061,7 +1100,7 @@ public class MainActivity extends Activity {
             panelSize = Math.min(dp(300),
                     (int) (getResources().getDisplayMetrics().widthPixels * 0.55f));
         } else {
-            panelSize = dp(280);
+            panelSize = dp(300);
         }
         LinearLayout.LayoutParams listParams =
                 (LinearLayout.LayoutParams) listContainer.getLayoutParams();
@@ -1092,7 +1131,7 @@ public class MainActivity extends Activity {
             handleParams.width = LinearLayout.LayoutParams.MATCH_PARENT;
             handleParams.height = dp(6);
             handleParams.weight = 0;
-            setCoverSize(110);
+            setCoverSize(100);
         }
         listContainer.setLayoutParams(listParams);
         panelContainer.setLayoutParams(panelParams);
@@ -1163,12 +1202,94 @@ public class MainActivity extends Activity {
         logScroll.setVisibility(logs ? View.VISIBLE : View.GONE);
     }
 
+    private void updatePreviewButton(boolean playing) {
+        if (previewButton == null) {
+            return;
+        }
+        previewButton.setEnabled(selectedSong != null);
+        previewButton.setText(playing ? "停止试听" : "试听（临时）");
+    }
+
+    private void togglePreview() {
+        final Song song = selectedSong;
+        if (song == null) {
+            return;
+        }
+        if (previewPlayer != null && previewPlayer.isActive()) {
+            previewPlayer.stop();
+            updatePreviewButton(false);
+            appendLog("已停止试听，临时文件已删除");
+            return;
+        }
+        previewSongId = song.id;
+        previewButton.setEnabled(false);
+        previewButton.setText("准备试听…");
+        appendLog("试听: " + nullToEmpty(song.name) + " - " + nullToEmpty(song.artists)
+                + "（临时下载，播完自动删除）");
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                String address = "";
+                String type = "mp3";
+                String failure = null;
+                try {
+                    JSONObject info = api.getSongUrl(song.id, "standard");
+                    if (info == null || info.optString("url", "").length() == 0) {
+                        info = api.getSongUrl(song.id, "higher");
+                    }
+                    if (info != null) {
+                        address = info.optString("url", "");
+                        type = info.optString("type", "mp3");
+                    }
+                    if (address.length() == 0) {
+                        failure = "无法获取播放地址（VIP / 版权 / 地区限制）";
+                    }
+                } catch (Exception error) {
+                    failure = "获取播放地址失败：" + error.getMessage();
+                }
+                final String finalAddress = address;
+                final String finalType = type;
+                final String finalFailure = failure;
+                handler.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (selectedSongId != song.id) {
+                            updatePreviewButton(false);
+                            return;
+                        }
+                        if (finalAddress.length() == 0) {
+                            updatePreviewButton(false);
+                            appendLog("[试听失败] " + finalFailure);
+                            return;
+                        }
+                        previewPlayer.play(finalAddress, finalType);
+                    }
+                });
+            }
+        }, "preview-resolve").start();
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (previewPlayer != null) {
+            previewPlayer.release();
+        }
+        super.onDestroy();
+    }
+
     private void loadPreview(final Song song) {
         if (song == null) {
             return;
         }
         selectedSong = song;
         selectedSongId = song.id;
+        if (previewPlayer != null && previewPlayer.isActive() && previewSongId != song.id) {
+            previewPlayer.stop();
+            appendLog("已停止试听，临时文件已删除");
+        }
+        previewButton.setEnabled(true);
+        previewButton.setText(previewPlayer != null && previewPlayer.isActive()
+                ? "停止试听" : "试听（临时）");
         panelTitle.setText(nullToEmpty(song.name));
         panelArtist.setText(nullToEmpty(song.artists));
         panelAlbum.setText(nullToEmpty(song.album));
@@ -1444,7 +1565,7 @@ public class MainActivity extends Activity {
                 .setTitle("关于")
                 .setMessage("小云下载 Android v2.0.1\n\n"
                         + "支持搜索、单曲、歌手、歌单、榜单和每日推荐。\n"
-                        + "支持深浅主题、壁纸、封面预览、热门评论与界面自定义。\n"
+                        + "支持深浅主题、壁纸、封面预览、热门评论、临时试听与界面自定义。\n"
                         + "QQ 群：1002946359（设置 → 加入 QQ 群）\n"
                         + "请仅下载您有权保存和使用的音乐。")
                 .setPositiveButton("知道了", null)
