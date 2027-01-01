@@ -35,7 +35,6 @@ import cover
 
 APP_NAME = "小云下载"
 APP_TITLE = APP_NAME  # 窗口标题不显示版本号
-ACTIVATION_CODE = "1002946359"
 QQ_GROUP = "1002946359"
 
 QUALITY_LEVELS = [("exhigh", "320k 极高"), ("higher", "192k 较高"),
@@ -74,16 +73,6 @@ class App(tk.Tk):
         self.theme_mgr = ap.ThemeManager(self)
         self.theme_mgr.apply(self.theme, self.appearance["accent"],
                              self.appearance["font_scale"])
-
-        # 激活门禁：未激活先弹激活框，不通过不进入主界面
-        self.activated_ok = bool(self.cfg.get("activated"))
-        if not self.activated_ok:
-            self.withdraw()
-            self.activated_ok = self._require_activation()
-            if not self.activated_ok:
-                self.destroy()
-                return
-            self.deiconify()
 
         self.output_dir = self.cfg.get("output_dir") or os.path.join(
             nd.app_dir(), "音乐")
@@ -124,8 +113,9 @@ class App(tk.Tk):
         self.bind("<Configure>", self._on_configure)
         self.bind("<FocusIn>", self._on_focus)
         self.protocol("WM_DELETE_WINDOW", self._on_close)
+        self.after(300, self._maybe_show_welcome)
 
-    # ==================== 激活 ====================
+    # ==================== 窗口 ====================
     def _set_window_icon(self):
         """设置窗口标题栏图标；找不到则忽略，不影响功能"""
         for p in (nd.resource_path("app.ico"),
@@ -137,80 +127,6 @@ class App(tk.Tk):
                     return
             except Exception:
                 pass
-
-    def _require_activation(self):
-        """模态激活框：返回 True 表示激活成功，False 表示用户取消。"""
-        pal = self.theme_mgr.pal
-        dlg = tk.Toplevel(self)
-        dlg.title("激活 - " + APP_NAME)
-        dlg.geometry("400x220")
-        dlg.resizable(False, False)
-        dlg.configure(background=pal["panel_bg"])
-        dlg.transient(self)
-        dlg.grab_set()
-        try:
-            dlg.update_idletasks()
-            x = self.winfo_rootx() + (self.winfo_width() - 400) // 2
-            y = self.winfo_rooty() + (self.winfo_height() - 220) // 2
-            dlg.geometry("+%d+%d" % (max(x, 0), max(y, 0)))
-        except Exception:
-            pass
-
-        ttk.Label(dlg, text="请输入激活码以使用 " + APP_NAME,
-                  style="SideTitle.TLabel").pack(pady=(20, 8))
-        entry = ttk.Entry(dlg, font=ap.font(self.appearance["font_scale"], "title"),
-                          justify="center")
-        entry.pack(padx=32, fill=tk.X)
-        entry.focus_set()
-        ttk.Label(dlg, text="激活码可加入 QQ 群 %s 获取" % QQ_GROUP,
-                  style="PanelMuted.TLabel").pack(pady=(10, 0))
-        result = [False]
-
-        def on_ok():
-            code = entry.get().strip()
-            if code == ACTIVATION_CODE:
-                self.cfg["activated"] = True
-                nd.save_config(self.cfg)
-                messagebox.showinfo("激活成功",
-                                    "激活成功，欢迎使用 " + APP_NAME,
-                                    parent=dlg)
-                result[0] = True
-                dlg.destroy()
-            else:
-                messagebox.showerror(
-                    "激活失败",
-                    "激活码不正确，请加入 QQ 群 %s 获取" % QQ_GROUP,
-                    parent=dlg)
-                entry.select_range(0, tk.END)
-                entry.focus_set()
-
-        def on_cancel():
-            dlg.destroy()
-
-        btns = ttk.Frame(dlg, style="Panel.TFrame")
-        btns.pack(pady=14)
-        ttk.Button(btns, text="确定", width=10, style="Accent.TButton",
-                   command=on_ok).pack(side=tk.LEFT, padx=6)
-        ttk.Button(btns, text="取消", width=10,
-                   command=on_cancel).pack(side=tk.LEFT, padx=6)
-        entry.bind("<Return>", lambda e: on_ok())
-        entry.bind("<Escape>", lambda e: on_cancel())
-        dlg.protocol("WM_DELETE_WINDOW", on_cancel)
-        self.wait_window(dlg)
-        return result[0]
-
-    def reset_activation(self):
-        if messagebox.askyesno(
-                "重置激活",
-                "确定要清除激活状态吗？\n下次启动需要重新输入激活码。",
-                parent=self):
-            cfg = nd.load_config()
-            cfg["activated"] = False
-            nd.save_config(cfg)
-            self.cfg = cfg
-            messagebox.showinfo("已重置",
-                                "激活状态已清除，下次启动需重新激活。",
-                                parent=self)
 
     # ==================== 菜单 ====================
     def _build_menu(self):
@@ -247,7 +163,8 @@ class App(tk.Tk):
                                       command=self.save_settings)
         m_set.add_cascade(label="音质", menu=m_quality)
         m_set.add_separator()
-        m_set.add_command(label="重置激活...", command=self.reset_activation)
+        m_set.add_command(label="加入 QQ 群（%s）..." % QQ_GROUP,
+                          command=self.show_qq_group)
         bar.add_cascade(label="设置", menu=m_set)
 
         m_help = tk.Menu(bar, tearoff=0)
@@ -263,8 +180,16 @@ class App(tk.Tk):
         self.bg_canvas.place(x=0, y=0, relwidth=1, relheight=1)
         self.theme_mgr.register(self.bg_canvas, "window_bg", "text")
 
-        header = ttk.Frame(self, style="Panel.TFrame", padding=8)
-        header.pack(fill=tk.X, padx=14, pady=(12, 6))
+        titlebar = ttk.Frame(self, style="Panel.TFrame", padding=(14, 12, 14, 8))
+        titlebar.pack(fill=tk.X, padx=14, pady=(12, 0))
+        ttk.Label(titlebar, text=APP_NAME,
+                  style="Brand.TLabel").pack(side=tk.LEFT)
+        ttk.Label(titlebar, text="网易云音乐下载 · 主题 / 壁纸 / 封面 / 评论",
+                  style="PanelMuted.TLabel").pack(side=tk.LEFT, padx=(10, 0),
+                                                  pady=(7, 0))
+
+        header = ttk.Frame(self, style="Panel.TFrame", padding=(14, 10))
+        header.pack(fill=tk.X, padx=14, pady=(8, 6))
         ttk.Label(header, text="关键词:", style="Panel.TLabel").pack(side=tk.LEFT)
         self.kw_var = tk.StringVar()
         self.kw_entry = ttk.Entry(header, textvariable=self.kw_var)
@@ -1091,8 +1016,6 @@ class App(tk.Tk):
     def _save_appearance(self):
         cfg = nd.load_config()
         cfg["appearance"] = dict(self.appearance)
-        if "activated" in self.cfg:
-            cfg["activated"] = self.cfg["activated"]
         nd.save_config(cfg)
         self.cfg = cfg
         try:
@@ -1162,12 +1085,42 @@ class App(tk.Tk):
         except Exception as e:
             messagebox.showerror("出错了", str(e), parent=self)
 
+    def show_qq_group(self):
+        if messagebox.askyesno(
+                "加入 QQ 群",
+                "%s 用户群：%s\n\n是否复制群号到剪贴板？" % (APP_NAME, QQ_GROUP),
+                parent=self):
+            try:
+                self.clipboard_clear()
+                self.clipboard_append(QQ_GROUP)
+                self.update()
+                self.status_var.set("QQ 群号已复制：%s" % QQ_GROUP)
+            except Exception:
+                pass
+
+    def _maybe_show_welcome(self):
+        if self.cfg.get("welcomed"):
+            return
+        messagebox.showinfo(
+            "安装完成",
+            "欢迎使用 %s！\n\n"
+            "· 输入歌名即可搜索下载\n"
+            "· 设置 → 界面设置：主题、壁纸、字号、布局\n"
+            "· 选中歌曲可预览封面和热门评论\n"
+            "· 设置 → 加入 QQ 群：%s\n\n"
+            "祝你使用愉快。" % (APP_NAME, QQ_GROUP),
+            parent=self)
+        cfg = nd.load_config()
+        cfg["welcomed"] = True
+        nd.save_config(cfg)
+        self.cfg = cfg
+
     def show_about(self):
         messagebox.showinfo(
             "关于",
             "%s v%s\n\n单页图形版：搜索 / 单曲 / 歌手 / 歌单 / 榜单 / 每日推荐\n"
             "支持深浅主题、壁纸、封面预览与热门评论。\n"
-            "激活码 / QQ 群：%s\n"
+            "QQ 群：%s\n"
             "当前下载目录:\n%s" % (APP_NAME, nd.APP_VERSION, QQ_GROUP,
                                    self.output_dir),
             parent=self)
@@ -1186,8 +1139,6 @@ class App(tk.Tk):
 def main():
     try:
         app = App()
-        if not getattr(app, "activated_ok", True):
-            return
         app.mainloop()
     except Exception:
         try:

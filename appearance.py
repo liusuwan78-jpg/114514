@@ -84,9 +84,9 @@ _DARK = {
 }
 
 _FONT_STEPS = {
-    "small": {"body": 9, "small": 8, "title": 10, "big": 14},
-    "medium": {"body": 10, "small": 9, "title": 11, "big": 18},
-    "large": {"body": 12, "small": 11, "title": 13, "big": 22},
+    "small": {"body": 9, "small": 8, "title": 10, "big": 14, "brand": 16},
+    "medium": {"body": 10, "small": 9, "title": 11, "big": 18, "brand": 18},
+    "large": {"body": 12, "small": 11, "title": 13, "big": 22, "brand": 22},
 }
 
 
@@ -142,7 +142,7 @@ def save_appearance(cfg, appearance):
 
 
 def system_uses_light():
-    """Windows 10/11 读取系统深浅；XP/7 或读取失败按浅色处理。"""
+    """Windows 10/11 读取系统深浅；Win7 无该项或读取失败按浅色处理。"""
     try:
         import winreg
         key = winreg.OpenKey(
@@ -184,6 +184,11 @@ def font(scale, role="body"):
     return ("Microsoft YaHei", size)
 
 
+def font_bold(scale, role="body"):
+    family, size = font(scale, role)
+    return (family, size, "bold")
+
+
 def row_height(scale):
     steps = _FONT_STEPS.get(scale) or _FONT_STEPS["medium"]
     return int(steps["body"] * 2.3)
@@ -213,22 +218,27 @@ class ThemeManager(object):
         self._callbacks.append(callback)
 
     def _apply_tk_widget(self, widget, bg_key, fg_key, extra):
-        try:
-            options = {
-                "background": self.pal.get(bg_key, self.pal["panel_bg"]),
-                "foreground": self.pal.get(fg_key, self.pal["text"]),
-            }
-            options.update(extra)
-            for key, value in list(options.items()):
-                if callable(value):
-                    options[key] = value(self.pal, self.scale)
-            if isinstance(widget, tk.Text):
-                options["insertbackground"] = self.pal["text"]
-                options["selectbackground"] = self.pal["selection_bg"]
-                options["selectforeground"] = self.pal["selection_fg"]
-            widget.configure(**options)
-        except Exception:
-            pass
+        options = {
+            "background": self.pal.get(bg_key, self.pal["panel_bg"]),
+            "foreground": self.pal.get(fg_key, self.pal["text"]),
+        }
+        options.update(extra)
+        for key in list(options.keys()):
+            value = options[key]
+            if callable(value):
+                value = value(self.pal, self.scale)
+            try:
+                widget.configure(**{key: value})
+            except Exception:
+                pass
+        if isinstance(widget, tk.Text):
+            for key, value in (("insertbackground", self.pal["text"]),
+                               ("selectbackground", self.pal["selection_bg"]),
+                               ("selectforeground", self.pal["selection_fg"])):
+                try:
+                    widget.configure(**{key: value})
+                except Exception:
+                    pass
 
     def apply(self, theme, accent, scale):
         self.pal = palette(theme, accent)
@@ -275,16 +285,20 @@ class ThemeManager(object):
                         foreground=pal["text_muted"], font=small_font)
         style.configure("Title.TLabel", background=pal["panel_bg"],
                         foreground=pal["text"], font=font(scale, "title"))
+        style.configure("Brand.TLabel", background=pal["panel_bg"],
+                        foreground=pal["accent"],
+                        font=font_bold(scale, "brand"))
 
         style.configure("TButton", background=pal["panel_alt"],
-                        foreground=pal["text"], focuscolor=pal["accent"])
+                        foreground=pal["text"], focuscolor=pal["accent"],
+                        padding=(10, 5))
         style.map("TButton",
                   background=[("active", pal["accent"]),
                               ("pressed", pal["accent_hover"])],
                   foreground=[("active", pal["accent_text"]),
                               ("pressed", pal["accent_text"])])
         style.configure("Accent.TButton", background=pal["accent"],
-                        foreground=pal["accent_text"])
+                        foreground=pal["accent_text"], padding=(10, 5))
         style.map("Accent.TButton",
                   background=[("active", pal["accent_hover"]),
                               ("pressed", pal["accent_hover"])],

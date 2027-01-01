@@ -212,7 +212,7 @@ jobs:
             - `xiaoyun-download-win64.zip`：单文件版，解压即用，手动填写 Cookie
             - `netease_downloader.exe`：命令行版
 
-            首次启动需输入激活码，激活码可加入 QQ 群 1002946359 获取。
+            已取消激活码，下载即用；QQ 群 1002946359 可在「设置 → 加入 QQ 群」中查看。
             若杀毒软件误报，添加信任即可（PyInstaller 打包程序的常见误报）。
           files: |
             dist/xiaoyun-download-win10-11.zip

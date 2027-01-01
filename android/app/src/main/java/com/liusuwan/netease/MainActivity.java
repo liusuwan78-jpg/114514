@@ -56,9 +56,8 @@ public class MainActivity extends Activity {
     private static final int REQUEST_PICK_WALLPAPER = 43;
     private static final String PREF_DOWNLOAD_TREE_URI = "download_tree_uri";
     private static final String PREF_DOWNLOAD_TREE_NAME = "download_tree_name";
-    private static final String ACTIVATION_CODE = "1002946359";
     private static final String QQ_GROUP = "1002946359";
-    private static final String PREF_ACTIVATED = "activated";
+    private static final String PREF_WELCOMED = "welcomed";
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final ArrayList<Song> songs = new ArrayList<Song>();
@@ -106,11 +105,6 @@ public class MainActivity extends Activity {
         // 先应用主题，保证 Dialog / 下拉层与主界面一致
         setTheme(Appearance.isDark(this, preferences)
                 ? R.style.AppTheme_Dark : R.style.AppTheme);
-        // 激活门禁：未激活先弹激活框，通过后 recreate 走正常初始化
-        if (!preferences.getBoolean(PREF_ACTIVATED, false)) {
-            showActivationGate();
-            return;
-        }
         setContentView(R.layout.activity_main);
         palette = Appearance.palette(this, preferences);
         api = new NeteaseApi(preferences.getString("cookie", ""));
@@ -216,6 +210,12 @@ public class MainActivity extends Activity {
             }
         });
         appendLog("下载目录: " + getDownloadLocationDescription());
+        handler.postDelayed(new Runnable() {
+            @Override
+            public void run() {
+                maybeShowWelcome();
+            }
+        }, 400);
     }
 
     private void updateMode(int position) {
@@ -605,7 +605,8 @@ public class MainActivity extends Activity {
                 ? "账号登录" : "账号登录（已保存登录状态）";
         String location = hasCustomDownloadLocation() ? "自定义目录" : "默认目录";
         String[] items = {login, "音质：" + quality, "手动填写 Cookie",
-                "下载位置：" + location, "界面设置", "关于", "重置激活"};
+                "下载位置：" + location, "界面设置",
+                "加入 QQ 群（" + QQ_GROUP + "）", "关于"};
         new AlertDialog.Builder(this)
                 .setTitle("设置")
                 .setItems(items, new DialogInterface.OnClickListener() {
@@ -622,9 +623,9 @@ public class MainActivity extends Activity {
                         } else if (which == 4) {
                             showInterfaceSettings();
                         } else if (which == 5) {
-                            showAbout();
+                            showQqGroup();
                         } else if (which == 6) {
-                            resetActivation();
+                            showAbout();
                         }
                     }
                 }).show();
@@ -663,7 +664,10 @@ public class MainActivity extends Activity {
         songList.setBackgroundColor(palette.panelBg);
         songAdapter.setPalette(palette, scale);
 
-        panelContainer.setBackgroundColor(palette.panelBg);
+        GradientDrawable panelShape = new GradientDrawable();
+        panelShape.setColor(palette.panelBg);
+        panelShape.setCornerRadius(dp(12));
+        panelContainer.setBackground(panelShape);
         panelTitle.setTextColor(palette.text);
         panelTitle.setTextSize(Appearance.sp(17f, scale));
         panelArtist.setTextColor(palette.text);
@@ -685,7 +689,10 @@ public class MainActivity extends Activity {
     private void styleButton(Button button, boolean accent) {
         int background = accent ? palette.accent : palette.panelAlt;
         int foreground = accent ? Color.WHITE : palette.text;
-        button.setBackgroundTintList(ColorStateList.valueOf(background));
+        GradientDrawable shape = new GradientDrawable();
+        shape.setColor(background);
+        shape.setCornerRadius(dp(10));
+        button.setBackground(shape);
         button.setTextColor(foreground);
         button.setTextSize(Appearance.sp(14f, Appearance.fontScale(preferences)));
     }
@@ -1193,70 +1200,40 @@ public class MainActivity extends Activity {
         return Math.round(value * getResources().getDisplayMetrics().density);
     }
 
-    private void showActivationGate() {
-        final EditText input = new EditText(this);
-        input.setHint("请输入激活码");
-        input.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
-        int padding = Math.round(16 * getResources().getDisplayMetrics().density);
-        input.setPadding(padding, padding, padding, padding);
-        final AlertDialog dialog = new AlertDialog.Builder(this)
-                .setTitle("激活")
-                .setMessage("请输入激活码以使用小云下载\n\n激活码可加入 QQ 群 " + QQ_GROUP + " 获取")
-                .setView(input)
-                .setCancelable(false)
-                .setPositiveButton("确定", null)
-                .setNegativeButton("取消", new DialogInterface.OnClickListener() {
-                    @Override
-                    public void onClick(DialogInterface dialog, int which) {
-                        finish();
-                    }
-                })
-                .create();
-        dialog.setCanceledOnTouchOutside(false);
-        dialog.setOnShowListener(new DialogInterface.OnShowListener() {
-            @Override
-            public void onShow(DialogInterface d) {
-                dialog.getButton(AlertDialog.BUTTON_POSITIVE)
-                        .setOnClickListener(new View.OnClickListener() {
-                            @Override
-                            public void onClick(View v) {
-                                String code = input.getText().toString().trim();
-                                if (ACTIVATION_CODE.equals(code)) {
-                                    preferences.edit()
-                                            .putBoolean(PREF_ACTIVATED, true).apply();
-                                    Toast.makeText(MainActivity.this,
-                                            "激活成功，欢迎使用小云下载",
-                                            Toast.LENGTH_SHORT).show();
-                                    dialog.dismiss();
-                                    recreate();
-                                } else {
-                                    Toast.makeText(MainActivity.this,
-                                            "激活码不正确，请加入 QQ 群 " + QQ_GROUP + " 获取",
-                                            Toast.LENGTH_LONG).show();
-                                    input.selectAll();
-                                    input.requestFocus();
-                                }
-                            }
-                        });
-            }
-        });
-        dialog.show();
+    private void maybeShowWelcome() {
+        if (preferences.getBoolean(PREF_WELCOMED, false)) {
+            return;
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("安装完成")
+                .setMessage("欢迎使用 小云下载！\n\n"
+                        + "· 输入歌名即可搜索下载\n"
+                        + "· 设置 → 界面设置：主题、壁纸、字号、布局\n"
+                        + "· 选中歌曲可预览封面和热门评论\n"
+                        + "· 设置 → 加入 QQ 群：" + QQ_GROUP + "\n\n"
+                        + "祝你使用愉快。")
+                .setPositiveButton("开始使用", null)
+                .show();
+        preferences.edit().putBoolean(PREF_WELCOMED, true).apply();
     }
 
-    private void resetActivation() {
+    private void showQqGroup() {
         new AlertDialog.Builder(this)
-                .setTitle("重置激活")
-                .setMessage("确定要清除激活状态吗？\n下次启动需要重新输入激活码。")
-                .setPositiveButton("确定", new DialogInterface.OnClickListener() {
+                .setTitle("加入 QQ 群")
+                .setMessage("小云下载 用户群：" + QQ_GROUP)
+                .setPositiveButton("复制群号", new DialogInterface.OnClickListener() {
                     @Override
                     public void onClick(DialogInterface dialog, int which) {
-                        preferences.edit().remove(PREF_ACTIVATED).apply();
-                        Toast.makeText(MainActivity.this,
-                                "已重置，下次启动需重新激活",
-                                Toast.LENGTH_SHORT).show();
+                        android.content.ClipboardManager clipboard =
+                                (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+                        if (clipboard != null) {
+                            clipboard.setPrimaryClip(android.content.ClipData
+                                    .newPlainText("QQ群", QQ_GROUP));
+                            toast("QQ 群号已复制");
+                        }
                     }
                 })
-                .setNegativeButton("取消", null)
+                .setNegativeButton("关闭", null)
                 .show();
     }
 
@@ -1441,7 +1418,7 @@ public class MainActivity extends Activity {
                 .setMessage("小云下载 Android v2.0.0\n\n"
                         + "支持搜索、单曲、歌手、歌单、榜单和每日推荐。\n"
                         + "支持深浅主题、壁纸、封面预览、热门评论与界面自定义。\n"
-                        + "激活码 / QQ 群：1002946359\n"
+                        + "QQ 群：1002946359（设置 → 加入 QQ 群）\n"
                         + "请仅下载您有权保存和使用的音乐。")
                 .setPositiveButton("知道了", null)
                 .show();
